@@ -62,6 +62,8 @@ class PumpConfig(BaseModel):
     fee_config: str
     token_program: str  # 旧版 SPL Token 程序（create 建的币）
     token_2022_program: str  # Token-2022 程序（create_v2 建的币）
+    # 关联代币账户（ATA）程序：用来推导"某钱包持有某币的账户地址"（阶段 2 的持仓检查用）
+    associated_token_program: str
     idl_file: str = "pump_subset.json"
     fee_idl_file: str = "pump_fees_subset.json"
 
@@ -74,6 +76,7 @@ class PumpConfig(BaseModel):
         "fee_config",
         "token_program",
         "token_2022_program",
+        "associated_token_program",
     )
     @classmethod
     def _pubkey(cls, v: str) -> str:

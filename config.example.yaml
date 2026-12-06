@@ -49,6 +49,9 @@ chain:
     # 官方 IDL 中 create / create_v2 指令的 token_program 账户写死的地址
     token_program: TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA
     token_2022_program: TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb
+    # 关联代币账户（ATA）程序：官方 IDL 中 create / create_v2 的 associated_token_program 账户；
+    # 已用 28 笔真实建币交易验证（PDA([联合曲线, 代币程序, mint], 本程序) = associated_bonding_curve）
+    associated_token_program: ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL
 
 # 数据提供者。每个提供者有独立的限流参数，默认值刻意保守。
 providers:
@@ -58,6 +61,8 @@ providers:
     params:
       commitment: confirmed   # 确认级别：processed 更快但可能被回滚；confirmed 更稳
       credits_per_call: 30    # 每次 HTTP 请求记多少额度
+      method_credits:         # 个别方法单独记账（见 docs/VERIFICATION.md 第 5 节）
+        getTokenLargestAccounts: 120  # 官方额度表没有明确列出，按 4 倍保守记账；TODO(需核实)
       fee_info_ttl_s: 3600    # 手续费规则缓存多久（秒）
     rate_limit:
       rate_per_s: 5           # 平均每秒最多 5 个请求（试用档上限约 15/秒，留足余量）

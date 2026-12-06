@@ -1,7 +1,7 @@
 """Solana JSON-RPC 只读客户端（HTTP）。
 
 只实现只读方法（需求 §安全约束）：getSignaturesForAddress、getTransaction、
-getMultipleAccounts、getAccountInfo。没有、也不会有任何发送交易的方法。
+getMultipleAccounts、getAccountInfo、getTokenLargestAccounts。没有、也不会有任何发送交易的方法。
 文件末尾的 `SolanaRpcProvider` 用这个客户端读联合曲线账户，作为高精度行情来源。
 
 每次请求：
@@ -218,6 +218,22 @@ class SolanaRpcClient:
         values = (result or {}).get("value") or []
         return slot, [_account(a, v) for a, v in zip(addresses, values, strict=True)]
 
+    async def get_token_largest_accounts(
+        self, mint: str, *, commitment: str = "confirmed", essential: bool = False
+    ) -> tuple[int | None, list[tuple[str, int]]]:
+        """某个代币余额最多的（最多 20 个）代币账户：返回 (槽位, [(代币账户地址, 数量), ...])。
+
+        注意返回的是"代币账户"，不是持有人钱包；持有人要再读代币账户的 owner 字段。
+        """
+        result = await self.call(
+            "getTokenLargestAccounts", [mint, {"commitment": commitment}], essential=essential
+        )
+        slot = (result or {}).get("context", {}).get("slot")
+        out = []
+        for item in (result or {}).get("value") or []:
+            out.append((str(item["address"]), int(item["amount"])))
+        return slot, out
+
     async def get_account_info(
         self, address: str, *, commitment: str = "confirmed", essential: bool = False
     ) -> tuple[int | None, AccountData | None]:
@@ -352,6 +368,11 @@ class SolanaRpcProvider:
         fee_info_ttl_s: float = Field(3600.0, gt=0, description="手续费规则缓存秒数（很少变动）")
         # QuickNode 文档：Solana 的 HTTP 方法每次 30 额度（核实记录见 docs/VERIFICATION.md）
         credits_per_call: float = Field(30.0, ge=0, description="每次 HTTP 请求按多少额度记账")
+        # 个别方法单独记账。getTokenLargestAccounts 的额度官方没有明确列出，按 4 倍保守记账
+        method_credits: dict[str, float] = Field(
+            default_factory=lambda: {"getTokenLargestAccounts": 120.0},
+            description="按方法名覆盖每次请求的额度",
+        )
 
     name = "solana_rpc"
 

@@ -134,6 +134,7 @@ def build_live(
                 limiter,
                 budget=budget,
                 credits_per_call=rpc_params.credits_per_call,
+                method_credits=rpc_params.method_credits,
                 transport=rpc_transport,
             )
             wiring.closers.append(rpc.aclose)

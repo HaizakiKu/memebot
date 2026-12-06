@@ -15,6 +15,7 @@ from memebot.chain.pump import account_keys
 from tests.pump_data import all_transactions, load, log_events, pump_config
 
 PUMP = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
+# 与 config.example.yaml 一致（下方测试核对）
 ATA_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
 
 
@@ -90,6 +91,7 @@ def test_config_addresses_match_pda_derivation() -> None:
     cfg = pump_config()
     assert cfg.mint_authority == find_program_address([b"mint-authority"], cfg.program_id)[0]
     assert cfg.event_authority == find_program_address([b"__event_authority"], cfg.program_id)[0]
+    assert cfg.associated_token_program == ATA_PROGRAM
 
 
 def test_bonding_curve_pda_matches_real_create_events() -> None:

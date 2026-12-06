@@ -1,4 +1,4 @@
-# 外部接口核实记录（阶段 1）
+# 外部接口核实记录（阶段 1–2）
 
 本文记录本项目用到的每一项外部事实：**结论、官方出处、以及是否用真实录制数据验证过**。
 凡是没有官方出处、也没有用真实数据验证的，标为 `TODO(需核实)`。
@@ -195,13 +195,16 @@ quote_mint, virtual_quote_reserves, creator_fee_bps, is_holder_reward, depth。
 | `getMultipleAccounts` 一次最多 100 个地址 | [官方文档](https://solana.com/docs/rpc/http/getmultipleaccounts) |
 | `getSignaturesForAddress` 的 `limit` 为 1–1000，支持 before/until 翻页 | [官方文档](https://solana.com/docs/rpc/http/getsignaturesforaddress) |
 | `getTransaction` 的 `maxSupportedTransactionVersion` 可取 0 或 1；设 0 时遇到 v1 交易报错 -32015 | [官方文档](https://solana.com/docs/rpc/http/gettransaction)；录制时实际遇到 v1 交易（43 笔样本中 v1 有 24 笔、v0 15 笔、legacy 4 笔），所以默认取 1 |
+| `getTokenLargestAccounts` 返回余额最多的 **20 个**代币账户；结果为 `{context:{slot}, value:[{address, amount(字符串), decimals, uiAmount, uiAmountString}]}`；可带 `{commitment}` 配置 | [QuickNode 文档](https://www.quicknode.com/docs/solana/getTokenLargestAccounts)（原文 "Returns the 20 largest accounts of a particular SPL Token type"）；Solana 官方文档页抓取时返回 429，未能读到原文 |
+| 官方公共 RPC 对 `getTokenLargestAccounts` **单独限流**：2026-12-06 带退避重试 5 次、20 秒后换一个 mint 再试，全部返回 429 `Too many requests for a specific RPC call` | 实测。因此测试数据里没有真实的该方法返回，返回格式按上面的文档构造；持仓计算用真实代币账户数据验证 |
 | 官方公共 RPC `https://api.mainnet-beta.solana.com` 限制：每 IP 每 10 秒 100 个请求；单个方法每 10 秒 40 个；并发连接 40；每 30 秒 100 MB | [Clusters 文档](https://solana.com/docs/references/clusters)。仅用于录制测试数据，不用于运行 |
 
 ### QuickNode（免费试用档）
 
 | 事实 | 出处 |
 |---|---|
-| Solana 所有 HTTP 方法 30 额度/次（`getAsset` 等少数方法 2 倍、`getTokenLargestAccounts`/`getSupply` 4 倍，本项目暂不使用） | [API Credits – Solana](https://www.quicknode.com/api-credits/sol) |
+| Solana 所有 HTTP 方法 30 额度/次；少数方法 2 倍（`getAsset` 等）；4 倍名单里写的是 `getlargestaccounts`、`getsupply`（即查 SOL 大户的 `getLargestAccounts` 和 `getSupply`），**没有点名 `getTokenLargestAccounts`** | [API Credits – Solana](https://www.quicknode.com/api-credits/sol) |
+| `getTokenLargestAccounts`（阶段 2 的持仓检查要用）按上面的规则应是 30 额度，但官方没有明确列出。`TODO(需核实)`；本项目**按 4 倍即 120 额度保守记账**（`providers.solana_rpc.params.method_credits`） | 同上；[getTokenLargestAccounts 文档](https://www.quicknode.com/docs/solana/getTokenLargestAccounts) 页面没有写额度 |
 | WebSocket 自 2026-07-01 起按未压缩数据量计费：0.1 MB = 15 额度；logsSubscribe 自 2026-05-01 起按此计费 | [WebSocket Billing](https://www.quicknode.com/docs/solana/websocket-billing)、[logsSubscribe](https://www.quicknode.com/docs/solana/logsSubscribe) |
 | 试用档：1 个月、1000 万额度、约 15 次/秒、1 个端点 | 用户提供；`TODO(需核实)`：试用条款页面为动态渲染，未能抓到原文 |
 | 被 429 的请求是否计费 | `TODO(需核实)`：官方未说明。本项目按"每次尝试都计费"的保守口径记账 |
@@ -233,7 +236,32 @@ quote_mint, virtual_quote_reserves, creator_fee_bps, is_holder_reward, depth。
 
 ---
 
-## 6. 待核实清单（TODO）
+## 6. SPL Token / Token-2022 账户结构（阶段 2，实现：`src/memebot/chain/spl_token.py`）
+
+全部按官方源码逐字段核实（2026-12-06），并用真实录制数据验证。
+
+| 事实 | 出处 / 验证 |
+|---|---|
+| Mint 基础布局 82 字节：`mint_authority COption<Pubkey>`(36) \| `supply u64` \| `decimals u8` \| `is_initialized bool` \| `freeze_authority COption<Pubkey>`(36)；`COption` 的标签是 4 字节小端 u32（0=无，1=有） | [token interface/src/state.rs](https://raw.githubusercontent.com/solana-program/token/main/interface/src/state.rs) |
+| 代币账户基础布局 165 字节：`mint`(32) \| `owner`(32) \| `amount u64` \| `delegate COption`(36) \| `state u8`（0 未初始化 / 1 正常 / 2 冻结） \| `is_native COption<u64>`(12) \| `delegated_amount u64` \| `close_authority COption`(36)；多签账户 355 字节 | 同上 |
+| Token-2022 扩展：基础数据之后补 0 到 165 字节，第 165 字节是账户类型（1=Mint，2=Account），第 166 字节起是 TLV（类型 u16 小端 + 长度 u16 小端 + 数据），类型 0 表示结束 | [token-2022 interface/src/extension/mod.rs](https://raw.githubusercontent.com/solana-program/token-2022/main/interface/src/extension/mod.rs) |
+| 扩展类型编号（`#[repr(u16)]`，按声明顺序）：1 TransferFeeConfig、6 DefaultAccountState、7 ImmutableOwner、9 NonTransferable、12 PermanentDelegate、14 TransferHook、18 MetadataPointer、19 TokenMetadata、26 Pausable、27 PausableAccount、28 PermissionedBurn 等（完整列表见代码 `ExtensionType`） | 同上 |
+| 各扩展的数据布局：TransferFeeConfig = 2 个地址 + `withheld u64` + 新旧两组 `TransferFee{epoch u64, maximum_fee u64, basis_points u16}`（共 108 字节）；TransferHook = `authority`(32) + `program_id`(32)；PermanentDelegate = 32 字节地址；DefaultAccountState = 1 字节状态；Pausable = `authority`(32) + `paused`(1)；NonTransferable 无数据 | [token-2022 interface/src/extension/](https://github.com/solana-program/token-2022/tree/main/interface/src/extension) 下各扩展的源码 |
+| 扩展里的可选地址（`OptionalNonZeroPubkey` / `MaybeNull`）是 32 字节，全 0 表示"没有" | 同上；真实数据里的 MetadataPointer 验证过 |
+| ATA 地址 = PDA(`[钱包, 代币程序, mint]`, ATA 程序 `ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL`) | [associated-token-account interface/src/address.rs](https://raw.githubusercontent.com/solana-program/associated-token-account/main/interface/src/address.rs)；真实数据：每笔建币交易里都有用它推导的联合曲线 ATA（测试） |
+
+### 真实数据里看到的情况（`tests/test_chain_spl_token.py`）
+
+- 录到的 30 个 pump 新币**全部**是 Token-2022，只有 MetadataPointer + TokenMetadata 两个扩展；增发权限、冻结权限**全部已撤销**；
+  小数位 6；供应量：普通币 10 亿枚（16 个），Mayhem 币 20 亿枚（14 个）。
+  所以"权限已撤销""没有危险扩展"这几项检查对当前 pump 新币基本都会通过，它们主要是防止以后规则变化或其他来源的币。
+- 补录的 16 个 ATA（8 个币的创建者 ATA 和联合曲线 ATA，`tools/record_holders.py`，1 次请求）：
+  联合曲线 ATA 8 个全部存在；创建者 ATA 只有 2 个存在且余额都是 0（创建者没买或已卖出并关闭账户）。
+  Token-2022 的 ATA 是 170 字节，自带 ImmutableOwner 扩展（持有人不可更改）。
+
+---
+
+## 7. 待核实清单（TODO）
 
 1. `CompleteEvent`（毕业）尚未在真实数据中出现，待录到后验证解码。
 2. QuickNode 对 429 请求是否计费；试用条款原文。
@@ -242,3 +270,5 @@ quote_mint, virtual_quote_reserves, creator_fee_bps, is_holder_reward, depth。
    结束时的汇总会给出真实的推送字节数和额度消耗，用来校正估算。
 5. 链上和 DexScreener 价格差异大的 6 个币，是否全部是"两次查询之间价格变化"所致，需要用同时刻的数据再验证
    （阶段 3 记录快照时会同时保存两个来源，可以直接对比）。
+6. QuickNode 对 `getTokenLargestAccounts` 的额度（官方未明确列出；暂按 120 记账），以及它在 QuickNode 上的真实返回
+   （公共 RPC 对它单独限流，没能录到）。第一次实时运行后可以从 `memebot run` 结束时的额度汇总核对。
