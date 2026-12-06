@@ -101,12 +101,23 @@ def redact_text(text: str) -> str:
     """对任意文本脱敏：先替换已登记的密钥，再把剩下的网址改写成只剩域名。"""
     if not text:
         return text
+    return _URL_RE.sub(lambda m: redact_url(m.group(0)), redact_secrets(text))
+
+
+def redact_secrets(text: str) -> str:
+    """只替换已登记的密钥（端点地址等），不改动其他网址。
+
+    用于事件日志：链上数据里的公开网址（如代币元数据 uri）要原样保留，重放才能与实时一致；
+    但万一混进了密钥，必须替换掉。
+    """
+    if not text:
+        return text
     with _lock:
         items = sorted(_secrets.items(), key=lambda kv: len(kv[0]), reverse=True)
     for secret, replacement in items:
         if secret in text:
             text = text.replace(secret, replacement)
-    return _URL_RE.sub(lambda m: redact_url(m.group(0)), text)
+    return text
 
 
 def safe_str(obj: object) -> str:
