@@ -119,3 +119,37 @@ def test_batcher_failure_reaches_every_waiter() -> None:
         assert all(isinstance(r, ConnectionError) for r in results)
 
     run_virtual(go(), start=START)
+
+
+def test_batcher_accumulates_while_a_batch_is_in_flight() -> None:
+    """限流器很慢时（每个请求 2 秒）：在途的一批没回来，后来的 key 攒成下一批，
+    而不是每个窗口各发一批。"""
+    calls: list[tuple[float, list[str]]] = []
+
+    async def go() -> None:
+        clock = VirtualClock()
+
+        async def fetch_many(keys: list[str]) -> dict[str, int]:
+            calls.append((clock.now() - START, keys))
+            await clock.sleep(2.0)
+            return {k: len(k) for k in keys}
+
+        b: Batcher[str, int] = Batcher(
+            fetch_many, max_size=30, window_s=0.5, clock=clock, max_inflight=1
+        )
+
+        async def later(key: str, delay: float) -> int | None:
+            await clock.sleep(delay)
+            return await b.get(key)
+
+        keys = [("k" * (i + 1), 0.6 * i) for i in range(8)]  # 每 0.6 秒来一个，共 4.2 秒
+        got = await asyncio.gather(*(later(k, d) for k, d in keys))
+        assert got == [len(k) for k, _ in keys]
+        await b.aclose()
+
+    run_virtual(go(), start=START)
+    # 不限在途时会发 8 批；限 1 批在途：0.5 秒发第 1 批，2.5 秒发第 2 批（期间攒了 4 个）……
+    assert [len(k) for _, k in calls] == [1, 4, 3]
+    assert [t for t, _ in calls] == pytest.approx([0.5, 2.5, 4.5])
+    with pytest.raises(ValueError, match="max_inflight"):
+        Batcher(lambda keys: None, max_size=1, window_s=0, clock=VirtualClock(), max_inflight=0)  # type: ignore[arg-type,return-value]

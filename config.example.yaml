@@ -83,6 +83,20 @@ providers:
       max_concurrency: 1
       timeout_s: 10
 
+  # Jupiter 报价接口（只给可选检查 sell_route 用，默认不会被调用）。不需要密钥。
+  # 官方：免 key 访问约 0.5 次/秒（每分钟 30 次）；v1 报价接口已标注"不再积极维护"。见 docs/VERIFICATION.md
+  jupiter:
+    plugin: jupiter
+    params:
+      base_url: https://api.jup.ag
+      quote_path: /swap/v1/quote
+      restrict_intermediate_tokens: true
+    rate_limit:
+      rate_per_s: 0.4         # 低于官方 0.5 次/秒
+      burst: 1
+      max_concurrency: 1
+      timeout_s: 10
+
 # 新币来源。实时运行（memebot run）会同时启用这里所有 enabled 的来源，
 # 同一个币被多个来源发现时，只记录第一个发现它的来源。
 sources:
@@ -100,8 +114,97 @@ sources:
       interval_s: 15
       address_suffix: null    # 例如 "pump" 只保留 pump.fun 靓号地址（非强制约定）
 
-# 筛选检查（阶段 2）：按阶段 A→B→C、同阶段按成本排序执行，不通过立即停止
-checks: []
+# 筛选流水线的公共参数（阶段 2）
+filter:
+  max_concurrency: 200      # 同时在判的币最多几个（大部分时间都在等数据，不占 CPU）
+  market_max_wait_s: 60     # DexScreener 查不到这个币时最多等多久（秒）；超时按"无数据"拒绝并单独计数
+  market_retry_s: 10        # 查不到时每隔多久再查一次（秒）
+  batch_window_s: 1.0       # 批量合并窗口：1 秒内的查询合并成一次请求（DexScreener 每次最多 30 个币，
+                            #   getMultipleAccounts 每次最多 100 个账户）
+  budget_category: http     # 链上检查花的是哪一类额度
+  budget_gate: true         # 额度降级时不做链上检查，直接以"额度降级"拒绝（单独计数）
+  drain_timeout_s: 30       # 运行结束时，等还没判完的币最多多久（秒）
+
+# 筛选检查（阶段 2）。执行顺序：先按阶段 A→B→C，同阶段按成本从低到高，不通过立即停止（短路）。
+# ⚠️ 下面所有阈值都是**示例默认值，未经验证**——它们是否有用，要靠阶段 3 的模拟盘和延迟扫描来检验。
+# 每一条检查的结果（包括不通过的）都会入库，可以统计"哪条规则拦掉了多少币"。
+# 改阈值后可以用 memebot replay 在录制数据上重新判一遍（只改阈值不需要重新联网）。
+checks:
+  # ---- 阶段 A：只用建币事件本身和本地数据库，不花任何额度 ----
+  - plugin: sol_quote          # 只做 SOL 报价的币（非 SOL 报价默认拒绝）
+  - plugin: mayhem_mode        # Mayhem 模式的币：默认不交易，但会打上 mayhem 标记单独统计
+    params:
+      action: reject           # reject = 拒绝；tag_only = 只打标记，照常往下检查
+  - plugin: age_window         # 币龄（秒）：太老的币不再追
+    params:
+      min_age_s: 0
+      max_age_s: 300
+  - plugin: name_filter        # 名称/符号黑名单（正则，不区分大小写），防冒牌
+    params:
+      patterns:
+        - '\bofficial\b'
+        - '\bairdrop\b'
+      require_name: false
+  - plugin: creator_history    # 同一创建者在本地数据库里之前发过几个币（只统计本程序发现过的币）
+    params:
+      max_prior_tokens: 2
+      when_unknown: pass       # 建币事件里没有创建者地址时：pass 放行 / reject 拒绝
+
+  # ---- 阶段 B：DexScreener 行情（免费，但新币要等它收录） ----
+  - plugin: liquidity_min      # 最低流动性（美元）
+    params:
+      min_usd: 5000
+      when_missing: pass       # 联合曲线阶段 DexScreener 不给流动性字段 → 放行，交给 curve_liquidity_min
+  - plugin: volume_min         # 最低成交量（美元）
+    params:
+      min_usd: 1000
+      window: h1               # m5 = 最近 5 分钟；h1 = 最近 1 小时
+  - plugin: has_real_sells     # 至少出现过几笔卖出（只有买没有卖是危险信号）
+    params:
+      min_sells: 1
+      window: h1
+  - plugin: mcap_range         # 市值范围（美元）
+    params:
+      min_usd: 0
+      max_usd: 1000000
+
+  # ---- 阶段 C：链上 RPC（花 QuickNode 额度，所以放最后；同一个币的账户合并成一次批量查询） ----
+  - plugin: mint_authority_revoked    # 增发权限已撤销
+  - plugin: freeze_authority_revoked  # 冻结权限已撤销
+  - plugin: token_program             # 代币程序与 Token-2022 扩展
+    params:
+      allow_token_2022: true
+      reject_extensions:              # 遇到这些扩展就拒绝
+        - transfer_fee_config         # 转账手续费
+        - transfer_hook               # 转账钩子（发行方程序可以让转账失败）
+        - permanent_delegate          # 永久代理（可以随时转走任何人的币）
+        - non_transferable            # 不可转账
+        - pausable                    # 可暂停
+      reject_default_frozen: true     # 新账户默认冻结
+      reject_unknown_extensions: true # 不认识的扩展也拒绝
+  - plugin: curve_liquidity_min       # 联合曲线里至少有多少真实 SOL（已迁移到 AMM 的币直接放行）
+    params:
+      min_sol: 0.5
+  - plugin: creator_share             # 创建者持仓占比（只看创建者自己的关联代币账户）
+    params:
+      max_pct: 10
+      when_unknown: reject
+  - plugin: top_holders               # 前 N 名持币占比（getTokenLargestAccounts 最多返回 20 个，按 120 额度记账）
+    params:
+      top_n: 10
+      max_total_pct: 30
+      max_single_pct: 10
+      exclude_owners: []              # 额外排除的持有人地址（例如已知的池子）
+      exclude_program_owned: true     # 启发式：持有人是 PDA 的账户当作池子/金库排除——可能低估集中度
+
+  # ---- 可选（默认关闭）：Jupiter 报价确认存在卖出路径 ----
+  # ⚠️ 路由存在不代表一定能卖出，不能当作"不是貔貅盘"的证明。
+  - plugin: sell_route
+    enabled: false
+    params:
+      sell_tokens: 1000000           # 假设卖出 100 万枚
+      decimals: 6
+      slippage_bps: 500
 
 # 退出规则（阶段 3）
 exits: []

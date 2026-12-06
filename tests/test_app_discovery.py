@@ -38,7 +38,8 @@ def _config(tmp_path: Path, sources: list[PluginSpec] | None = None) -> AppConfi
             PluginSpec(plugin="rpc_logs", params={"commitment": "confirmed"}),
             PluginSpec(plugin="dexscreener_poll", params={"interval_s": 15, "max_polls": 2}),
         ]
-    return base.model_copy(update={"data_dir": tmp_path / "data", "sources": sources})
+    # 这里只测"发现"：关掉筛选检查（示例配置里默认开着），避免去请求行情和链上数据
+    return base.model_copy(update={"data_dir": tmp_path / "data", "sources": sources, "checks": []})
 
 
 def _dex_transport() -> httpx.MockTransport:

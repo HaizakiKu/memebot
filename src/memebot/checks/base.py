@@ -115,7 +115,11 @@ class MarketFetcher:
     ) -> None:
         self._provider = provider
         self._batcher: Batcher[str, dict[str, Any]] = Batcher(
-            self._fetch_many, max_size=MAX_ADDRESSES_PER_CALL, window_s=window_s, clock=clock
+            self._fetch_many,
+            max_size=MAX_ADDRESSES_PER_CALL,
+            window_s=window_s,
+            clock=clock,
+            max_inflight=1,  # 一批在途时，后来的先攒着（见 Batcher 说明）
         )
 
     async def _fetch_many(self, mints: list[str]) -> dict[str, dict[str, Any] | None]:
@@ -141,7 +145,11 @@ class ChainFetcher:
     def __init__(self, rpc: SolanaRpcClient | None, clock: Clock, *, window_s: float) -> None:
         self._rpc = rpc
         self._batcher: Batcher[str, tuple[int | None, dict[str, Any] | None]] = Batcher(
-            self._fetch_many, max_size=MAX_MULTIPLE_ACCOUNTS, window_s=window_s, clock=clock
+            self._fetch_many,
+            max_size=MAX_MULTIPLE_ACCOUNTS,
+            window_s=window_s,
+            clock=clock,
+            max_inflight=1,  # getMultipleAccounts 按次计费：在途时攒着，下一批更大、更省
         )
 
     def _require(self) -> SolanaRpcClient:

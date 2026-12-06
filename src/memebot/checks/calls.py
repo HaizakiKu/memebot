@@ -183,6 +183,10 @@ class Batcher(Generic[K, V]):
     `get(key)` 先把 key 放进待发队列：凑满 `max_size` 个立即发；否则等 `window_s` 秒再发。
     批量函数返回 {key: 值}；没有返回的 key 得到 None。
     批量请求失败时，这一批的每个等待者都收到同一个异常。
+
+    `max_inflight`：同时最多几批在途（包括在限流器里排队的）。到了上限，新来的 key 先攒着，
+    等在途的一批回来再一起发——负载越高、每批越大，请求数不会超过限流器的放行速度
+    （否则每个窗口各发一批，会在限流器里越排越长，筛选越来越慢）。None 表示不限。
     """
 
     def __init__(
@@ -192,9 +196,12 @@ class Batcher(Generic[K, V]):
         max_size: int,
         window_s: float,
         clock: Clock,
+        max_inflight: int | None = None,
     ) -> None:
         if max_size < 1:
             raise ValueError("max_size 至少为 1")
+        if max_inflight is not None and max_inflight < 1:
+            raise ValueError("max_inflight 至少为 1")
         self._fetch_many = fetch_many
         self._max_size = max_size
         self._window_s = window_s
@@ -202,6 +209,8 @@ class Batcher(Generic[K, V]):
         self._pending: list[tuple[K, asyncio.Future[V | None]]] = []
         self._timer: asyncio.Task[None] | None = None
         self._tasks: set[asyncio.Task[None]] = set()
+        self._max_inflight = max_inflight
+        self._inflight = 0
         self.batches = 0
         self.keys = 0
 
@@ -223,14 +232,22 @@ class Batcher(Generic[K, V]):
         if self._timer is not None and self._timer is not asyncio.current_task():
             self._timer.cancel()
             self._timer = None
-        while self._pending:
+        while self._pending and (self._max_inflight is None or self._inflight < self._max_inflight):
             batch, self._pending = (
                 self._pending[: self._max_size],
                 self._pending[self._max_size :],
             )
+            self._inflight += 1
             task = asyncio.create_task(self._run(batch))
             self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            task.add_done_callback(self._done)
+
+    def _done(self, task: asyncio.Task[None]) -> None:
+        self._tasks.discard(task)
+        self._inflight -= 1
+        # 在途的一批回来了：攒着的 key 已经等了一个请求的时间（相当于合并窗口），立即发
+        if self._pending:
+            self._flush()
 
     async def _run(self, batch: list[tuple[K, asyncio.Future[V | None]]]) -> None:
         keys = list(dict.fromkeys(k for k, _ in batch))
