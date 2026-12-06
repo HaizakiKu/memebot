@@ -72,6 +72,8 @@ HTTP 查询，每天就要约 87 万额度**，远超每日 HTTP 预算（20 万
 
 这属于阶段 2/3 的设计选择，届时给出具体方案和额度估算请你确认。
 
+> 阶段 2 的做法（负责人已确认，见 DECISIONS 第 9 节）：免费检查在前、批量查询、额度闸门。估算见 [DESIGN.md](DESIGN.md) 第 4 节。
+
 ---
 
 ## 2. 程序地址（写在 `config.example.yaml` 的 `chain.pump`，代码里不硬编码）
@@ -220,6 +222,19 @@ quote_mint, virtual_quote_reserves, creator_fee_bps, is_holder_reward, depth。
 | 对 SOL 报价的交易对，`priceUsd ÷ priceNative` 就是 SOL 的美元价：24 个交易对算出的值在 58.58–58.64 之间，相互一致 | 真实数据；因此大多数批次不需要额外请求 SOL 价格 |
 | 录到的 30 个新币，录制后约 1–2 分钟查询时**全部已被收录**；`dexId` 为 `pumpfun`，`pairAddress` 就是联合曲线地址；**没有 `liquidity` 字段**；`pairCreatedAt` 等于链上建币的区块时间（所以它不能用来估算 DexScreener 的收录延迟） | 真实数据 |
 
+### Jupiter 报价接口（只给可选检查 `sell_route` 用，默认关闭）
+
+2026-12-06 查阅官方文档（`dev.jup.ag` 已 301 跳转到 `developers.jup.ag`）。
+
+| 事实 | 出处 |
+|---|---|
+| `GET https://api.jup.ag/swap/v1/quote`；必填 `inputMint`、`outputMint`、`amount`（**最小单位的整数**，"before decimals"）；`slippageBps` 默认 50；`restrictIntermediateTokens` 默认 true | [Get Quote 指南](https://developers.jup.ag/docs/swap-api/get-quote)、[Quote API 参考](https://developers.jup.ag/docs/api-reference/swap/quote) |
+| 返回 `inAmount`、`outAmount`（字符串）、`priceImpactPct`（字符串）、`routePlan[{swapInfo{ammKey, label, …}, percent}]` | 同上 |
+| **v1 报价接口已标注 "Metis Swap API is no longer actively maintained and has been superseded by Swap V2"**，没有写停用日期 | 同上两页的提示框 |
+| 免 key 访问 0.5 次/秒（每分钟 30 次，60 秒滑动窗口）；有 key 时放在 `x-api-key` 请求头；限额按组织计算；超过返回 429 | [API Rate Limit](https://developers.jup.ag/docs/api-rate-limit)、[Plans](https://developers.jup.ag/docs/portal/plans) |
+| 文档的账户数说明里列出了 "Pumpfun Bonding Curve" 和 "Pumpfun AMM" 两种 DEX；**没有说明刚创建的联合曲线币能否被路由** | Get Quote 指南 |
+| **查不到路由时返回什么，官方没有写明**（参考文档只列了 200 响应）。`TODO(需核实)`；代码把非 200 或空路由都当作"拿不到卖出报价" | 同上 |
+
 ### 价格交叉验证：联合曲线 vs DexScreener
 
 两个独立来源对同一批币的价格（录制数据：录制脚本先读链上账户，随后再查 DexScreener，两次查询之间有时间差）：
@@ -272,3 +287,7 @@ quote_mint, virtual_quote_reserves, creator_fee_bps, is_holder_reward, depth。
    （阶段 3 记录快照时会同时保存两个来源，可以直接对比）。
 6. QuickNode 对 `getTokenLargestAccounts` 的额度（官方未明确列出；暂按 120 记账），以及它在 QuickNode 上的真实返回
    （公共 RPC 对它单独限流，没能录到）。第一次实时运行后可以从 `memebot run` 结束时的额度汇总核对。
+7. Jupiter 报价接口查不到路由时的返回格式，以及它对刚创建的联合曲线币的覆盖情况（`sell_route` 默认关闭）。
+8. 持仓样本（`tests/fixtures/pump/holders.json`）是建币几小时后录的，不是建币后几秒的状态；
+   建币后几秒内的持币分布要等实时运行积累数据后再看。
+9. 默认阈值（`config.example.yaml` 的 `checks`）全部未经验证。
