@@ -43,7 +43,8 @@ chain:
     event_authority: Ce6TQqeHC9p8KetsN6JsjHK7UTZk7nasjjnr7XxXp9F1
     # pump_fees 程序下的 PDA ["fee_config", pump 程序]：手续费档位
     fee_config: 8Wf5TiAheLUqBrKXeYg2JtAFFMWtKdG2BSFgqUcPVwTt
-    # SPL Token 程序（旧版，create 建的币）与 Token-2022 程序（create_v2 建的币）
+    # SPL Token 程序（旧版，create 建的币）与 Token-2022 程序（create_v2 建的币）：
+    # 官方 IDL 中 create / create_v2 指令的 token_program 账户写死的地址
     token_program: TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA
     token_2022_program: TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb
 

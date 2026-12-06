@@ -34,8 +34,9 @@ from memebot.chain.idl import Decoded, Idl
 from memebot.chain.pda import find_program_address
 from memebot.core.types import TokenEvent
 
-# Anchor 的 emit_cpi! 自调用指令前缀：anchor-lang 中 EVENT_IX_TAG = 0x1d9acb512ea545e4（小端）
-# = sha256("anchor:event") 的前 8 字节。出处见 docs/VERIFICATION.md，并用真实数据核对。
+# Anchor 的 emit_cpi! 自调用指令前缀：anchor 源码 lang/src/event.rs 中
+# EVENT_IX_TAG = 0x1d9acb512ea545e4，
+# 指令数据里按小端序存放。出处见 docs/VERIFICATION.md，并已用真实录制数据核对。
 EVENT_IX_TAG = (0x1D9ACB512EA545E4).to_bytes(8, "little")
 
 _INVOKE = " invoke ["

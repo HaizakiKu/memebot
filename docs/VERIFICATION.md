@@ -1,0 +1,225 @@
+# 外部接口核实记录（阶段 1）
+
+本文记录本项目用到的每一项外部事实：**结论、官方出处、以及是否用真实录制数据验证过**。
+凡是没有官方出处、也没有用真实数据验证的，标为 `TODO(需核实)`。
+
+- 核实日期：2026-12-06
+- 真实数据：`tests/fixtures/pump/`，2026-12-06 用官方公共 RPC 录制（UTC 05:33–06:23 的建币签名，
+  06:22–06:24 录制交易与账户），详见 `manifest.json`。只含公开链上数据和公开 API 返回，
+  DexScreener 返回里的第三方网址已替换为占位符。录制脚本：`tools/record_fixtures.py`。
+- 本次录制共发出公共 RPC 请求 52 个（另有调试阶段约 57 个），DexScreener 3 个；全部经过同一个限流器
+  （每秒 1 个、并发 1）。公共 RPC 对 `getTransaction` 偶尔返回 429，限流器按 10 秒退避后成功。
+- 录制**没有使用任何 QN_* 环境变量**（脚本里只允许 `api.mainnet-beta.solana.com` 和 `api.dexscreener.com`，
+  其他地址直接拒绝）。
+
+---
+
+## 1. 能否"只订阅建币事件"——可以（有证据）
+
+### 订阅方式
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"logsSubscribe",
+ "params":[{"mentions":["TSLvdd1pWpHVjahSpsvCXUbgwsL3JAcvokwaKt1eokM"]},{"commitment":"confirmed"}]}
+```
+
+`TSLvdd1p...` 是 pump 程序的 `mint_authority` PDA（种子 `["mint-authority"]`）。
+
+### 为什么这样只会收到建币交易
+
+| 论据 | 出处 |
+|---|---|
+| `mint_authority` 账户只出现在 `create` 和 `create_v2` 两条指令里（其他指令的账户列表都没有它） | 官方 IDL：[pump-public-docs @ e244b35 / idl/pump.json](https://github.com/pump-fun/pump-public-docs/blob/e244b35ba70864c029411e81ed1bbd4dee4d2926/idl/pump.json)；`docs/instructions/COIN_CREATION.md` 第 2 个账户 |
+| `mentions` 只接受**一个**地址，订阅"账户列表中出现该地址的交易"的日志 | Solana 官方文档 [logsSubscribe](https://solana.com/docs/rpc/websocket/logssubscribe)；QuickNode [logsSubscribe](https://www.quicknode.com/docs/solana/logsSubscribe) |
+| 节点的判断口径：交易的 `account_keys()`（含地址查找表加载的账户）里出现该地址即推送；**执行失败的交易也会推送** | Agave 源码 `runtime/src/bank.rs` 的 `collect_transaction_logs`（[anza-xyz/agave @ 1e809a7](https://github.com/anza-xyz/agave/blob/1e809a7adad6b413f70c3e2171ab7a89b4fa9e87/runtime/src/bank.rs)，约 4413–4458 行）；`rpc/src/rpc_pubsub.rs` 中 mentions 只允许 1 个地址（[agave v4.3.2 #L485](https://github.com/anza-xyz/agave/blob/v4.3.2/rpc/src/rpc_pubsub.rs#L485)） |
+
+### 用真实数据验证（`tests/test_chain_pump.py`）
+
+- 33 笔建币交易（含 3 笔失败的）**全部**在账户列表里含 `mint_authority`。
+- 10 笔普通买卖交易**都不含** `mint_authority`，所以买卖不会被推送。
+- 建币事件 `CreateEvent` **出现在日志的 `Program data:` 行里**，所以 `logsSubscribe` 推送的日志本身就够用，
+  **不需要再花 HTTP 额度调用 `getTransaction`**。
+- pump 同时还用 Anchor 的 `emit_cpi!` 把同样的事件写进内部指令（自调用）；真实数据中两边内容完全一致。
+- ⚠️ **失败的建币交易也会被推送，而且日志里可能已经有 `CreateEvent`**（建币指令成功、后面的买入指令失败，
+  整笔交易回滚，这个币并不存在）。真实样本里就有这种情况。数据源必须按推送里的 `err` 字段丢弃这些交易。
+
+### 推送量与额度估算（`src/memebot/analytics/subscription_estimate.py`，测试会用录制数据重算）
+
+| 项目 | 只订阅建币（mentions=mint_authority） | 订阅全部 pump 程序日志（对比） |
+|---|---|---|
+| 样本 | 最近 1000 笔建币，跨度 2980 秒 | 最近 1000 笔涉及 pump 程序的交易，跨度约 2 秒（区块时间精度 1 秒，只能看数量级） |
+| 推送频率 | **约 0.34 笔/秒 ≈ 2.9 万笔/天**（其中 6.6% 是失败交易） | 约 500 笔/秒 ≈ 4300 万笔/天（62% 是失败交易） |
+| 每条推送大小 | 平均 **约 9.1 KB**（中位 9.8 KB，95% 分位 12.6 KB，最大 15.6 KB；33 笔样本） | 用 10 笔买卖交易估：平均约 3.0 KB |
+| 每天数据量 | 约 264 MB | 约 131 GB |
+| 每天 QuickNode 额度 | **约 4.0 万** | 约 **1970 万**（超过整个试用期 1000 万额度的两倍，一天就用完） |
+
+计算方法：每条推送按 `logsNotification` 的结构（官方文档示例）用录制交易的日志还原成紧凑 JSON，
+加 4 字节 WebSocket 帧头。额度按 QuickNode 的"未压缩数据量"计费：**0.1 MB = 15 额度**，
+官方示例"约 100 字节 ≈ 0.015 额度"说明按 100,000 字节/0.1 MB 计
+（[QuickNode Solana WebSocket Billing](https://www.quicknode.com/docs/solana/websocket-billing)，2026-10-21 更新）。
+
+结论：只订阅建币每天约 4 万额度，在 `config.example.yaml` 给 WSS 的每日 10 万预算之内；订阅全量日志不可行。
+这些数字只代表录制当时约 50 分钟的市场热度，热度变化时会成比例变化——运行时会按实际字节数记账并降级。
+
+### ⚠️ 一个重要的推论（需要在阶段 2/3 决定）
+
+建币约 2.9 万个/天，而 QuickNode 每个 HTTP 方法调用 30 额度（见第 5 节）。**如果对每个新币都做哪怕一次
+HTTP 查询，每天就要约 87 万额度**，远超每日 HTTP 预算（20 万）。所以：
+- 先用推送里已有的免费信息（建币事件字段：是否 SOL 报价、mayhem、初始买入量、创建者等）做第一层过滤；
+- 必须查链时尽量用 `getMultipleAccounts` 批量（一次最多 100 个账户，仍只算 30 额度）；
+- t+d 时刻的价格：可以批量读联合曲线账户，或者对少量候选币单独 `logsSubscribe` 其联合曲线地址，
+  从 `TradeEvent` 里直接拿到成交后的储备量（每条约 3 KB ≈ 0.45 额度）。
+
+这属于阶段 2/3 的设计选择，届时给出具体方案和额度估算请你确认。
+
+---
+
+## 2. 程序地址（写在 `config.example.yaml` 的 `chain.pump`，代码里不硬编码）
+
+| 名称 | 地址 | 出处 / 验证 |
+|---|---|---|
+| pump 程序 | `6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P` | 官方 IDL `address` 字段；真实交易中确认 |
+| pump_fees 程序 | `pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ` | 官方 `idl/pump_fees.json` `address` 字段；真实交易中确认 |
+| Global | `4wTV1YmiEkRvAtNtsSGPtUrqRYQMe5SKy2uB4Jjaxnjf` | 官方 `docs/PUMP_PROGRAM_README.md`；我们的 PDA 推导结果与之一致（测试） |
+| mint_authority | `TSLvdd1pWpHVjahSpsvCXUbgwsL3JAcvokwaKt1eokM` | PDA `["mint-authority"]`（官方 COIN_CREATION.md）；出现在全部真实建币交易中 |
+| event_authority | `Ce6TQqeHC9p8KetsN6JsjHK7UTZk7nasjjnr7XxXp9F1` | PDA `["__event_authority"]`（Anchor `#[event_cpi]`，官方 COIN_CREATION.md 第 15 项） |
+| FeeConfig | `8Wf5TiAheLUqBrKXeYg2JtAFFMWtKdG2BSFgqUcPVwTt` | pump_fees 程序下 PDA `["fee_config", pump 程序]`（官方 BUY.md 第 23 项）；真实账户可按 IDL 解码 |
+| SPL Token 程序 | `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA` | 官方 IDL `create` 指令 `token_program` 账户的固定地址 |
+| Token-2022 程序 | `TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb` | 官方 IDL `create_v2` 指令；真实样本 30 个新币全部用它 |
+| 关联代币账户程序 | `ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL` | 官方 IDL；用它推导的联合曲线 ATA 在每笔真实建币交易里都出现（测试） |
+| Mayhem 程序 | `MAyhSmzXzV1pTf7LsNkrNwkWKTo4ougAJ1PPg47MD4e` | 官方 COIN_CREATION.md 第 10 项 |
+
+加载配置时，`mint_authority / global_account / event_authority / fee_config` 会用 PDA 算法从程序地址重新推导并比对，
+抄错会直接报错。
+
+PDA 算法：对 bump 从 255 往下试，`sha256(种子… + [bump] + 程序地址 + "ProgramDerivedAddress")` 不在 ed25519 曲线上即为结果。
+正确性用官方给出的 Global 地址和 30 个真实联合曲线地址验证。
+
+---
+
+## 3. 事件与账户结构（以官方 IDL 为准）
+
+- 来源：[pump-fun/pump-public-docs](https://github.com/pump-fun/pump-public-docs) 提交
+  `e244b35ba70864c029411e81ed1bbd4dee4d2926` 的 `idl/pump.json`（sha256 `a6c28543…a09c7`）与
+  `idl/pump_fees.json`（sha256 `6b9fa3ec…02b29`）。
+- 该仓库**没有 LICENSE 文件**，所以不把整份 IDL 放进本仓库；`tools/extract_idl_subset.py` 只提取用到的部分，
+  写入 `src/memebot/chain/idl_data/*_subset.json`，并在文件里记录出处、提交号和校验和。程序升级后重新运行该工具即可。
+- 解码器 `src/memebot/chain/idl.py` 按 IDL 动态解码，**不手写字段**。
+
+| 结构 | 鉴别码（8 字节） | 真实数据验证 |
+|---|---|---|
+| `CreateEvent` | `[27,114,169,77,222,235,99,118]` | 32 条（含 2 笔失败交易日志里的）全部按 IDL 精确解码（不缺字段、不多字节） |
+| `TradeEvent` | `[189,219,127,211,78,230,97,238]` | 41 条全部精确解码 |
+| `CompleteEvent` | `[95,114,97,156,212,46,152,8]` | 样本中未出现（毕业事件），`TODO(需核实)`：待录到毕业交易时验证 |
+| `BondingCurve` 账户 | `[23,183,248,55,96,216,172,96]` | 30 个真实账户解码成功 |
+| `Global` 账户 | `[167,232,232,177,200,108,114,127]` | 解码成功，长度与 IDL 完全一致 |
+| `FeeConfig` 账户 | `[143,52,146,187,219,123,76,155]` | 解码成功；账户末尾 3920 字节为预留的 0 填充 |
+
+`CreateEvent` 字段：name, symbol, uri, mint, bonding_curve, user, creator, timestamp, virtual_token_reserves,
+virtual_sol_reserves, real_token_reserves, token_total_supply, token_program, is_mayhem_mode, is_cashback_enabled,
+quote_mint, virtual_quote_reserves, creator_fee_bps, is_holder_reward, depth。
+
+**旧数据兼容**：官方 README 说明，程序升级只在结构末尾追加字段，旧账户缺少的尾部字段按 `0 / false / Pubkey::default()` 读取。
+解码器照此处理并在结果中标记 `missing_fields`；如果数据在某个字段中间被截断则报错。
+
+**Anchor 事件的两种发出方式**：`emit!` 写日志 `Program data: <base64>`；`emit_cpi!` 写自调用内部指令，
+数据前缀 `EVENT_IX_TAG = 0x1d9acb512ea545e4`（小端存放）——出处 Anchor 源码
+[lang/src/event.rs](https://github.com/solana-foundation/anchor/blob/master/lang/src/event.rs)，并在真实内部指令中确认。
+
+### 真实样本里看到的情况（影响后续检查）
+
+30 个成功建币的新币中：
+- **5 个不是 SOL 报价**（1 个 USDC、2 个 `pumpCm…`、2 个以其他 pump 币报价）。本项目的成交计算只支持 SOL 报价，阶段 2 需要过滤掉它们。
+- **14 个是 mayhem 模式**（由 Mayhem 程序的代理账户自动交易；代理的交易**手续费为 0、成交规则也不同**）。
+- 5 个是 holder rewards 币（创作者费分给持有人，对买家费率没有影响）。
+- 全部用 `create_v2`（Token-2022）。
+
+---
+
+## 4. 联合曲线公式与手续费
+
+### 出处
+
+- 官方 TypeScript SDK [`@pump-fun/pump-sdk`](https://www.npmjs.com/package/@pump-fun/pump-sdk) 4.3.1（MIT 许可）：
+  `src/bondingCurve.ts`（getBuyTokenAmountFromSolAmount、getBuySolAmountFromTokenAmount、getSellSolAmountFromTokenAmount、bondingCurveMarketCap）
+  和 `src/fees.ts`（computeFeesBps、calculateFeeTier、ceilDiv）。
+- 官方文档：`docs/PUMP_PROGRAM_README.md`、`docs/FEE_PROGRAM_README.md`、`docs/BLOCK0_TAX.md`、`docs/instructions/BUY.md`、`SELL.md`。
+
+### 公式（整数运算，与链上一致；实现：`src/memebot/chain/curve.py`）
+
+设成交前虚拟储备为 vSOL、vTok，q 为进入/离开曲线的 SOL（lamports，不含手续费）：
+
+| 操作 | 公式 | 真实数据核对 |
+|---|---|---|
+| 按代币数量买（`buy`） | q = 代币 × vSOL / (vTok − 代币) + 1 | 20/20 完全一致 |
+| 按 SOL 金额买（`buy_exact_sol_in` 等） | 代币 = (q − 1) × vTok / (vSOL + q − 1) | 9/9 完全一致 |
+| 卖（`sell`） | q = 代币 × vSOL / (vTok + 代币) | 2/2 完全一致 |
+| 协议费、创作者费 | 各自 = ceil(q × 费率 / 10000) | 36/36 完全一致 |
+| 买家付出 / 卖家到手 | 买：q + 两项费用；卖：q − 两项费用 | 一致 |
+| 建币后第一笔买入的成交前储备 | = Global 的初始储备 | 23/23 一致 |
+
+说明：
+- "按 SOL 金额买"的取整，链上实际是用 `q − 1` 计算代币数；SDK 的写法与此差 1 个 lamport。我们以链上实际行为为准。
+- 买到曲线尽头时，代币数不超过 `real_token_reserves`。
+- 曲线已毕业（`complete` 或虚拟代币储备为 0）时不能在曲线上交易，之后用 DexScreener 价格并标"低精度"（已确认的决策）。
+- Mayhem 代理（Mayhem 程序的 `sol-vault` PDA）的交易手续费为 0、成交价也不按上述公式；核对时已排除，模拟时我们按普通用户付费。
+
+### 费率：必须读链上实时值（真实数据与官方文档不一致！）
+
+| 项目 | 官方文档写的 | **录制时链上实际值** |
+|---|---|---|
+| `Global.fee_basis_points` | README：100 | **95** |
+| `Global.creator_fee_basis_points` | — | 5 |
+| FeeConfig 档位 | 按市值分档 | 当前只有 1 档：阈值 0，**协议费 95 bps + 创作者费 30 bps，合计 1.25%** |
+| `Global.block0_tax_bps` | BLOCK0_TAX.md："目前为 0，直到另行通知" | **100**（真实交易里确实收了） |
+
+- 选档规则（SDK `calculateFeeTier`）：市值低于第一档阈值用第一档，否则取阈值 ≤ 市值的最高档；
+  市值 = vSOL × 总量 / vTok（非 mayhem 币总量按 10 亿枚计）。
+- 买入时的其他拆分（回购份额 `buyback_fee`、持有人奖励 `holder_rewards`）是**从上述费用中划分**的，不额外收取
+  （真实数据：buyback_fee = 协议费 × 50%，holder_rewards = 创作者费）。
+- **block0 税**：在建币的同一个槽位内交易（且不是创建者本人）时，协议费率再加 `block0_tax_bps`。真实样本里有 3 笔这样的买入，
+  费率 195 bps。我们的模拟入场比建币晚若干秒，不会落在建币槽位里；阶段 3 的成交模型会读取链上的 `created_at_slot`，
+  若模拟成交落在建币槽位内则加税。
+- 每笔模拟成交还要另算**网络费和优先费**，以及新钱包第一次买某币时的**账户租金**（关联代币账户约 0.002 SOL，
+  卖完关闭可退回；用户交易量账户首次 0.0018444 SOL；旧曲线扩容约 0.00028 SOL，见官方 BUY.md 与 BLOCK0_TAX.md）。
+  具体数值在阶段 3 写进成本假设并在报告中展示。
+
+---
+
+## 5. RPC 与 API 规则
+
+### Solana JSON-RPC（只用只读方法）
+
+| 事实 | 出处 |
+|---|---|
+| `getMultipleAccounts` 一次最多 100 个地址 | [官方文档](https://solana.com/docs/rpc/http/getmultipleaccounts) |
+| `getSignaturesForAddress` 的 `limit` 为 1–1000，支持 before/until 翻页 | [官方文档](https://solana.com/docs/rpc/http/getsignaturesforaddress) |
+| `getTransaction` 的 `maxSupportedTransactionVersion` 可取 0 或 1；设 0 时遇到 v1 交易报错 -32015 | [官方文档](https://solana.com/docs/rpc/http/gettransaction)；录制时实际遇到 v1 交易（43 笔样本中 v1 有 24 笔、v0 15 笔、legacy 4 笔），所以默认取 1 |
+| 官方公共 RPC `https://api.mainnet-beta.solana.com` 限制：每 IP 每 10 秒 100 个请求；单个方法每 10 秒 40 个；并发连接 40；每 30 秒 100 MB | [Clusters 文档](https://solana.com/docs/references/clusters)。仅用于录制测试数据，不用于运行 |
+
+### QuickNode（免费试用档）
+
+| 事实 | 出处 |
+|---|---|
+| Solana 所有 HTTP 方法 30 额度/次（`getAsset` 等少数方法 2 倍、`getTokenLargestAccounts`/`getSupply` 4 倍，本项目暂不使用） | [API Credits – Solana](https://www.quicknode.com/api-credits/sol) |
+| WebSocket 自 2026-07-01 起按未压缩数据量计费：0.1 MB = 15 额度；logsSubscribe 自 2026-05-01 起按此计费 | [WebSocket Billing](https://www.quicknode.com/docs/solana/websocket-billing)、[logsSubscribe](https://www.quicknode.com/docs/solana/logsSubscribe) |
+| 试用档：1 个月、1000 万额度、约 15 次/秒、1 个端点 | 用户提供；`TODO(需核实)`：试用条款页面为动态渲染，未能抓到原文 |
+| 被 429 的请求是否计费 | `TODO(需核实)`：官方未说明。本项目按"每次尝试都计费"的保守口径记账 |
+
+### DexScreener
+
+| 事实 | 出处 / 验证 |
+|---|---|
+| `GET /tokens/v1/{chainId}/{逗号分隔的地址，最多 30 个}`，300 次/分钟，返回交易对数组 | [官方 API 文档](https://docs.dexscreener.com/api/reference)；真实调用成功 |
+| `GET /token-profiles/latest/v1`，60 次/分钟 | 同上；真实调用成功（30 条，28 条为 Solana） |
+| 需求文档里写的 `/latest/dex/tokens/{地址}` **不在当前官方文档中**，但真实调用仍可用（返回 `{"schemaVersion":"1.0.0","pairs":[...]}`） | 默认改用 `/tokens/v1`，路径可配置，两种返回格式都能解析 |
+| 录到的 30 个新币，录制后约 1–2 分钟查询时**全部已被收录**；`dexId` 为 `pumpfun`，`pairAddress` 就是联合曲线地址；**没有 `liquidity` 字段**；`pairCreatedAt` 等于链上建币的区块时间（所以它不能用来估算 DexScreener 的收录延迟） | 真实数据 |
+
+---
+
+## 6. 待核实清单（TODO）
+
+1. `CompleteEvent`（毕业）尚未在真实数据中出现，待录到后验证解码。
+2. QuickNode 对 429 请求是否计费；试用条款原文。
+3. DexScreener 对新币的收录延迟（需要在运行时测量：从我们发现新币到 DexScreener 能查到的时间）。
+4. 本文的推送量估算来自约 50 分钟的样本，阶段 1 之后用实际运行数据持续校正。
