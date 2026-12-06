@@ -100,6 +100,19 @@ class FakeClock:
         self._t = target
         await _let_others_run()
 
+    async def sleep_until(self, t: float) -> None:
+        """睡到时刻 t（醒来时 now() 恰好是 t）。自动模式下直接把时间拨到 t。"""
+        if self.auto_advance:
+            if t > self._t:
+                self.total_slept += t - self._t
+                self._t = float(t)
+            await asyncio.sleep(0)
+            return
+        delay = t - self._t
+        if delay > 0:
+            await self.sleep(delay)
+        self._t = max(self._t, float(t))
+
     def set_time(self, t: float) -> None:
         """直接设定当前时间（只能往前）。不会唤醒等待者，适合在没有并发等待时使用。"""
         if t < self._t:

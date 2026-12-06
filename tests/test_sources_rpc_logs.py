@@ -226,7 +226,7 @@ async def test_reconnect_backfill_and_replay_equivalence(tmp_path: Path) -> None
         ReplaySource.Params(),
         decoders=[PumpLogsDecoder(pump_config())],
         journal_dir=tmp_path / "journal",
-        clock=FakeClock(start=0),
+        clock=FakeClock(start=0, auto_advance=True),
     )
     replayed = [ev async for ev in replay.stream()]
     assert replayed == live

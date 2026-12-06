@@ -1,8 +1,8 @@
 """replay：从本地事件日志（JSONL）重放，用于回测和调试。
 
 与实时来源用**同一个解码器**处理同一条记录，所以输出（包括去重和检测时间）与实时一致。
-重放时如果给了可设置时间的时钟（FakeClock / 虚拟时钟），会先把时钟拨到记录的时刻再输出，
-这样下游看到的"现在"与当时一致。
+重放时如果给了时钟（推荐虚拟时间时钟 VirtualClock，见 core/virtual_time.py），会先"睡到"
+记录的时刻再输出，这样下游看到的"现在"与当时一致。
 """
 
 from __future__ import annotations
@@ -22,10 +22,10 @@ from memebot.storage.journal import read_journal
 log = get_logger(__name__)
 
 
-class SettableClock(Protocol):
+class ReplayClock(Protocol):
     def now(self) -> float: ...
 
-    def set_time(self, ts: float) -> None: ...
+    async def sleep_until(self, t: float) -> None: ...
 
 
 @register("source", "replay")
@@ -43,7 +43,7 @@ class ReplaySource:
         *,
         decoders: Sequence[RecordDecoder],
         journal_dir: str | Path | None = None,
-        clock: SettableClock | None = None,
+        clock: ReplayClock | None = None,
     ) -> None:
         directory = params.journal_dir or journal_dir
         if directory is None:
@@ -66,7 +66,9 @@ class ReplaySource:
                 return
             self.records_read += 1
             if self._clock is not None and rec.ts > self._clock.now():
-                self._clock.set_time(rec.ts)
+                # 用"睡到"而不是"直接拨过去"：期间到期的其他定时器（例如退出检查）
+                # 会在各自的时刻先执行，与实时运行的先后顺序一致
+                await self._clock.sleep_until(rec.ts)
             # 重放不会去查完整交易：实时运行时查到的交易已经作为单独的记录写进了日志
             for ev in self._by_kind[rec.kind].decode(rec).events:
                 yield ev

@@ -109,7 +109,7 @@ async def test_replay_matches_live(tmp_path: Path) -> None:
     live = await _collect(src.stream())
     journal.close()
 
-    replay_clock = FakeClock(start=0.0)
+    replay_clock = FakeClock(start=0.0, auto_advance=True)
     replay = ReplaySource(
         ReplaySource.Params(journal_dir=str(tmp_path / "journal")),
         decoders=[DexProfilesDecoder()],
