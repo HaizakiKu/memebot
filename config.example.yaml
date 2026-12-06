@@ -26,6 +26,27 @@ budget:
     wss: 100000
   reserve_ratio: 0.2
 
+# 链上地址（阶段 1 联网核实，出处见 docs/VERIFICATION.md）。
+# 加载时会用 PDA 算法交叉核对 mint_authority / global_account / event_authority / fee_config，
+# 抄错会直接报错。
+chain:
+  pump:
+    # pump 程序：官方 IDL（pump-fun/pump-public-docs idl/pump.json）的 address 字段
+    program_id: 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P
+    # pump_fees 程序：官方 idl/pump_fees.json 的 address 字段
+    fee_program_id: pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ
+    # PDA ["mint-authority"]：只出现在 create / create_v2 指令里，用作 logsSubscribe 的 mentions
+    mint_authority: TSLvdd1pWpHVjahSpsvCXUbgwsL3JAcvokwaKt1eokM
+    # PDA ["global"]：官方 docs/PUMP_PROGRAM_README.md 给出的 Global 账户
+    global_account: 4wTV1YmiEkRvAtNtsSGPtUrqRYQMe5SKy2uB4Jjaxnjf
+    # PDA ["__event_authority"]：Anchor #[event_cpi] 生成
+    event_authority: Ce6TQqeHC9p8KetsN6JsjHK7UTZk7nasjjnr7XxXp9F1
+    # pump_fees 程序下的 PDA ["fee_config", pump 程序]：手续费档位
+    fee_config: 8Wf5TiAheLUqBrKXeYg2JtAFFMWtKdG2BSFgqUcPVwTt
+    # SPL Token 程序（旧版，create 建的币）与 Token-2022 程序（create_v2 建的币）
+    token_program: TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA
+    token_2022_program: TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb
+
 # 数据提供者（阶段 1）。每个提供者有独立的限流参数，默认值刻意保守。
 providers: {}
 #  solana_rpc:

@@ -20,6 +20,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
+from memebot.chain.pump import PumpConfig
 from memebot.core import registry
 from memebot.core.budget import BudgetSettings
 from memebot.core.logging import redact_url, register_secret
@@ -81,6 +82,12 @@ class StorageSpec(PluginSpec):
     plugin: str = "sqlite"
 
 
+class ChainSettings(_Strict):
+    """链上地址（程序地址等）。写在配置里，不在代码里硬编码（需求 §5.1）。"""
+
+    pump: PumpConfig | None = None
+
+
 class AppConfig(_Strict):
     """整个 config.yaml 对应的结构。后续阶段会继续增加配置段。"""
 
@@ -88,6 +95,7 @@ class AppConfig(_Strict):
     data_dir: Path = Path("data")  # 相对路径按"运行命令时所在的目录"解析
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
     budget: BudgetSettings = Field(default_factory=BudgetSettings)
+    chain: ChainSettings = Field(default_factory=ChainSettings)
     providers: dict[str, ProviderSpec] = Field(default_factory=dict)
     sources: list[PluginSpec] = Field(default_factory=list)
     checks: list[PluginSpec] = Field(default_factory=list)
