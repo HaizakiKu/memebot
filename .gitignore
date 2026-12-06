@@ -1,0 +1,32 @@
+# ---- 密钥与本地配置（绝不能提交）----
+.env
+.env.*
+!.env.example
+config.yaml
+
+# ---- 运行数据：数据库、事件日志、急停文件 ----
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# ---- 工具缓存 ----
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---- 编辑器 / 系统 ----
+.idea/
+.vscode/
+.DS_Store
