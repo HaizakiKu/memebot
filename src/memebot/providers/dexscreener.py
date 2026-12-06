@@ -54,6 +54,12 @@ def _num(v: Any) -> float | None:
         return None
 
 
+def _price(v: Any) -> float | None:
+    """价格必须是正数；DexScreener 偶尔返回 "0"（实测录制数据里就有），当作没有数据。"""
+    x = _num(v)
+    return x if x is not None and x > 0 and x != float("inf") else None
+
+
 def _int(v: Any) -> int | None:
     try:
         return None if v is None else int(v)
@@ -86,8 +92,8 @@ def implied_sol_usd(pairs: Iterable[Mapping[str, Any]]) -> float | None:
     """
     vals: list[float] = []
     for p in pairs:
-        usd, native = _num(p.get("priceUsd")), _num(p.get("priceNative"))
-        if _sol_quoted(p) and usd and native and usd > 0 and native > 0:
+        usd, native = _price(p.get("priceUsd")), _price(p.get("priceNative"))
+        if _sol_quoted(p) and usd and native:
             vals.append(usd / native)
     return statistics.median(vals) if vals else None
 
@@ -97,9 +103,9 @@ def pair_to_snapshot(
 ) -> Snapshot:
     """把一个交易对转成快照（成交量、买卖笔数取最近 5 分钟）。"""
     quote = pair.get("quoteToken") or {}
-    price_usd = _num(pair.get("priceUsd"))
+    price_usd = _price(pair.get("priceUsd"))
     if _sol_quoted(pair):
-        price_sol = _num(pair.get("priceNative"))
+        price_sol = _price(pair.get("priceNative"))
     elif price_usd is not None and sol_usd:
         price_sol = price_usd / sol_usd
     else:
@@ -235,7 +241,7 @@ class DexScreenerProvider:
         if self._sol_usd is not None and now - self._sol_usd[1] < self.params.sol_usd_ttl_s:
             return self._sol_usd[0]
         pair = choose_pair(parse_pairs(await self.tokens_raw([WSOL])), WSOL, self.params.chain_id)
-        price = _num(pair.get("priceUsd")) if pair else None
+        price = _price(pair.get("priceUsd")) if pair else None
         if price:
             self._sol_usd = (price, now)
         return price

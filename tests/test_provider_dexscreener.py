@@ -75,6 +75,7 @@ def _bonding_curves() -> dict[str, str]:
 
 
 def test_fixture_shape_is_what_we_expect() -> None:
+    assert sum(float(p["priceNative"]) == 0 for p in SOL_QUOTED) == 1
     # 录制时 30 个币全被收录；部分非 SOL 计价、部分缺 priceUsd，正好覆盖边界情况
     assert len(V1_PAIRS) == 30
     assert len(SOL_QUOTED) == 25 and len(OTHER_QUOTED) == 5
@@ -122,7 +123,9 @@ async def test_batch_snapshots_from_real_fixture() -> None:
         assert s.extra["pair_address"] == curves[mint]
         assert s.extra["dex_id"] == "pumpfun"
         if pair["quoteToken"]["address"] == WSOL:
-            assert s.price_sol == float(pair["priceNative"])
+            native = float(pair["priceNative"])
+            # 录制数据里有一个币的 priceNative 是 "0"：当作没有数据，而不是价格为 0
+            assert s.price_sol == (native if native > 0 else None)
         elif "priceUsd" in pair:
             assert s.price_sol == pytest.approx(float(pair["priceUsd"]) / sol_usd)
         else:

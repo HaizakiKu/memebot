@@ -2,6 +2,7 @@
 
 只实现只读方法（需求 §安全约束）：getSignaturesForAddress、getTransaction、
 getMultipleAccounts、getAccountInfo。没有、也不会有任何发送交易的方法。
+文件末尾的 `SolanaRpcProvider` 用这个客户端读联合曲线账户，作为高精度行情来源。
 
 每次请求：
 1. 先查每日额度预算（DailyBudget）：非必要请求在"降级线"以下才发，必要请求可用到上限
@@ -19,13 +20,26 @@ import base64
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import httpx
+from pydantic import Field
 
+from memebot.chain.curve import (
+    DEFAULT_PUBKEY,
+    SOL_DECIMALS,
+    CurveState,
+    FeeSchedule,
+    market_cap_lamports,
+)
+from memebot.chain.idl import Idl, IdlError
+from memebot.chain.pump import PumpConfig
 from memebot.core.budget import DailyBudget
+from memebot.core.clock import Clock
 from memebot.core.logging import get_logger, safe_str
 from memebot.core.ratelimit import RateLimited, RateLimiter, TransientError
+from memebot.core.registry import PluginParams, register
+from memebot.core.types import PriceQuality, Snapshot
 
 log = get_logger(__name__)
 
@@ -253,3 +267,187 @@ def _interpret(method: str, resp: httpx.Response) -> Any:
     if not isinstance(payload, dict) or "result" not in payload:
         raise TransientError(f"{method} 响应缺少 result")
     return payload["result"]
+
+
+# ---------------------------------------------------------------------------
+# 数据提供者：直接读 pump.fun 联合曲线账户（高精度行情）
+# ---------------------------------------------------------------------------
+
+SOURCE_BONDING_CURVE = "bonding_curve"
+
+
+@dataclass(frozen=True)
+class FeeInfo:
+    """当前生效的手续费规则（来自 Global + FeeConfig 账户）。"""
+
+    schedule: FeeSchedule
+    block0_tax_bps: int
+    slot: int | None
+    ts: float
+
+
+def curve_snapshot(
+    mint: str, curve: CurveState, ts: float, *, slot: int | None, curve_address: str
+) -> Snapshot:
+    """把联合曲线状态转成快照。储备量原样放进 extra，模拟成交时据此精确重算。"""
+    extra: dict[str, Any] = {
+        "slot": slot,
+        "curve_address": curve_address,
+        "virtual_token_reserves": curve.virtual_token_reserves,
+        "virtual_quote_reserves": curve.virtual_quote_reserves,
+        "real_token_reserves": curve.real_token_reserves,
+        "real_quote_reserves": curve.real_quote_reserves,
+        "token_total_supply": curve.token_total_supply,
+        "complete": curve.complete,
+        "creator": curve.creator,
+        "is_mayhem_mode": curve.is_mayhem_mode,
+        "quote_mint": curve.quote_mint,
+        "creator_fee_bps": curve.creator_fee_bps,
+    }
+    price_sol: float | None = None
+    if curve.quote_mint != DEFAULT_PUBKEY:
+        extra["non_sol_quote"] = True  # 报价币不是 SOL：价格单位不同，不给 SOL 价
+    elif not curve.migrated:
+        price_sol = curve.spot_price_sol()
+        extra["market_cap_sol"] = market_cap_lamports(curve) / 10**SOL_DECIMALS
+    return Snapshot(
+        mint=mint,
+        ts=ts,
+        source=SOURCE_BONDING_CURVE,
+        price_sol=price_sol,
+        quality=PriceQuality.HIGH,
+        extra=extra,
+    )
+
+
+def curve_state_from_snapshot(snap: Snapshot) -> CurveState:
+    """从联合曲线快照还原曲线状态（模拟成交用；重放时同样可用）。"""
+    if snap.source != SOURCE_BONDING_CURVE:
+        raise ValueError(f"不是联合曲线快照：{snap.source}")
+    e = snap.extra
+    return CurveState(
+        virtual_token_reserves=int(e["virtual_token_reserves"]),
+        virtual_quote_reserves=int(e["virtual_quote_reserves"]),
+        real_token_reserves=int(e["real_token_reserves"]),
+        real_quote_reserves=int(e["real_quote_reserves"]),
+        token_total_supply=int(e["token_total_supply"]),
+        complete=bool(e["complete"]),
+        creator=str(e["creator"]),
+        is_mayhem_mode=bool(e["is_mayhem_mode"]),
+        quote_mint=str(e["quote_mint"]),
+        creator_fee_bps=int(e["creator_fee_bps"]),
+    )
+
+
+@register("provider", "solana_rpc")
+class SolanaRpcProvider:
+    """通过 Solana RPC 读取 pump.fun 联合曲线账户，得到高精度价格和储备量。
+
+    getMultipleAccounts 一次最多 100 个账户，按 1 次 HTTP 请求计费（QuickNode 30 额度/次），
+    所以要尽量批量查询（见 docs/VERIFICATION.md 的额度估算）。
+    """
+
+    class Params(PluginParams):
+        commitment: Literal["processed", "confirmed"] = "confirmed"
+        fee_info_ttl_s: float = Field(3600.0, gt=0, description="手续费规则缓存秒数（很少变动）")
+
+    name = "solana_rpc"
+
+    def __init__(
+        self,
+        params: SolanaRpcProvider.Params,
+        *,
+        rpc: SolanaRpcClient,
+        pump: PumpConfig,
+        clock: Clock,
+        idl: Idl | None = None,
+        fees_idl: Idl | None = None,
+    ) -> None:
+        self.params = params
+        self._rpc = rpc
+        self._pump = pump
+        self._clock = clock
+        self._idl = idl or Idl.from_package(pump.idl_file)
+        self._fees_idl = fees_idl or Idl.from_package(pump.fee_idl_file)
+        self._curve_addr: dict[str, str] = {}
+        self._fee_info: tuple[FeeInfo, float] | None = None  # (结果, 取得时的单调时间)
+        self.decode_errors = 0
+
+    async def aclose(self) -> None:
+        """RPC 客户端可能被多个模块共用，由创建它的一方负责关闭。"""
+
+    def curve_address(self, mint: str) -> str:
+        addr = self._curve_addr.get(mint)
+        if addr is None:
+            if len(self._curve_addr) > 100_000:
+                self._curve_addr.clear()
+            addr = self._curve_addr[mint] = self._pump.bonding_curve_address(mint)
+        return addr
+
+    async def get_snapshots(
+        self, mints: Sequence[str], *, essential: bool = False
+    ) -> dict[str, Snapshot | None]:
+        """批量读联合曲线（每 100 个一次请求）。账户不存在或不属于 pump 程序 → None。"""
+        out: dict[str, Snapshot | None] = {}
+        valid: list[str] = []
+        for m in dict.fromkeys(mints):
+            try:
+                self.curve_address(m)
+            except ValueError:
+                log.warning("不是合法的代币地址，跳过：%s", safe_str(m))
+                out[m] = None
+            else:
+                valid.append(m)
+        for i in range(0, len(valid), MAX_MULTIPLE_ACCOUNTS):
+            batch = valid[i : i + MAX_MULTIPLE_ACCOUNTS]
+            addrs = [self.curve_address(m) for m in batch]
+            slot, accounts = await self._rpc.get_multiple_accounts(
+                addrs, commitment=self.params.commitment, essential=essential
+            )
+            ts = self._clock.now()
+            for mint, addr, acc in zip(batch, addrs, accounts, strict=True):
+                out[mint] = self._to_snapshot(mint, addr, acc, ts, slot)
+        return out
+
+    async def get_snapshot(self, mint: str, *, essential: bool = False) -> Snapshot | None:
+        return (await self.get_snapshots([mint], essential=essential))[mint]
+
+    def _to_snapshot(
+        self, mint: str, addr: str, acc: AccountData | None, ts: float, slot: int | None
+    ) -> Snapshot | None:
+        if acc is None or acc.owner != self._pump.program_id:
+            return None
+        try:
+            fields = self._idl.decode_account(acc.data, "BondingCurve").fields
+        except IdlError as e:
+            self.decode_errors += 1
+            log.warning("联合曲线账户解码失败（%s）：%s", mint, safe_str(e))
+            return None
+        return curve_snapshot(
+            mint, CurveState.from_account(fields), ts, slot=slot, curve_address=addr
+        )
+
+    async def fee_info(self, *, essential: bool = False) -> FeeInfo:
+        """读 Global + FeeConfig（一次请求），得到手续费档位和建币槽位附加费；带缓存。"""
+        now = self._clock.monotonic()
+        if self._fee_info is not None and now - self._fee_info[1] < self.params.fee_info_ttl_s:
+            return self._fee_info[0]
+        slot, (global_acc, fee_acc) = await self._rpc.get_multiple_accounts(
+            [self._pump.global_account, self._pump.fee_config],
+            commitment=self.params.commitment,
+            essential=essential,
+        )
+        if global_acc is None:
+            raise RpcError(None, "读不到 pump Global 账户")
+        g = self._idl.decode_account(global_acc.data, "Global").fields
+        fc = None
+        if fee_acc is not None:
+            fc = self._fees_idl.decode_account(fee_acc.data, "FeeConfig").fields
+        info = FeeInfo(
+            schedule=FeeSchedule.from_accounts(fc, g),
+            block0_tax_bps=int(g.get("block0_tax_bps", 0)),
+            slot=slot,
+            ts=self._clock.now(),
+        )
+        self._fee_info = (info, now)
+        return info
