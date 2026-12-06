@@ -17,9 +17,11 @@ logging:
 # 每日额度预算（QuickNode credits）。
 # 免费试用档：1 个月共 1000 万额度 ≈ 每天 33 万。这里默认只用其中约 30 万，并再留 20% 余量：
 #   - 当天用量达到 上限 × (1 - reserve_ratio) → 降级（不再做非必要的请求，例如链上检查）
-#   - 达到上限 → 该类别当天停止请求
-# HTTP 调用和 WebSocket 推送流量分开统计。
-# TODO(需核实)：各 RPC 方法、WebSocket 每字节扣多少额度，阶段 1 联网核实后写进 providers 配置。
+#   - 达到上限 → 该类别当天停止请求（WebSocket 断开订阅，等第二天 UTC 零点再连）
+# HTTP 调用和 WebSocket 推送流量分开统计。计费口径（核实记录见 docs/VERIFICATION.md）：
+#   - HTTP：每次请求 30 额度（providers.solana_rpc.params.credits_per_call）
+#   - WebSocket：按推送数据量，0.1 MB = 15 额度（sources 里 rpc_logs 的 wss_credits_per_byte）
+# 只订阅建币的实测估算：约 4 万额度/天（WebSocket），远低于下面的 10 万。
 budget:
   daily_credits:
     http: 200000
@@ -48,25 +50,50 @@ chain:
     token_program: TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA
     token_2022_program: TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb
 
-# 数据提供者（阶段 1）。每个提供者有独立的限流参数，默认值刻意保守。
-providers: {}
-#  solana_rpc:
-#    plugin: solana_rpc
-#    rate_limit:
-#      rate_per_s: 5          # 平均每秒最多 5 个请求
-#      burst: 1               # 不允许连发
-#      max_concurrency: 1     # 同时只发 1 个（实测 3 个并发就会 429）
-#      timeout_s: 10
-#      max_attempts: 8
-#      backoff_base_s: 0.5
-#      backoff_max_s: 30
-#  dexscreener:
-#    plugin: dexscreener
-#    rate_limit:
-#      rate_per_s: 1
+# 数据提供者。每个提供者有独立的限流参数，默认值刻意保守。
+providers:
+  # 链上数据：通过 QuickNode 的 HTTP 端点（地址放在 .env 的 QN_HTTP_URL）读联合曲线等账户
+  solana_rpc:
+    plugin: solana_rpc
+    params:
+      commitment: confirmed   # 确认级别：processed 更快但可能被回滚；confirmed 更稳
+      credits_per_call: 30    # 每次 HTTP 请求记多少额度
+      fee_info_ttl_s: 3600    # 手续费规则缓存多久（秒）
+    rate_limit:
+      rate_per_s: 5           # 平均每秒最多 5 个请求（试用档上限约 15/秒，留足余量）
+      burst: 1                # 不允许连发
+      max_concurrency: 1      # 同时只发 1 个（实测 3 个并发就会 429）
+      timeout_s: 10
+      max_attempts: 8
+      backoff_base_s: 0.5
+      backoff_max_s: 30
+  # DexScreener 公共 API（无需密钥）。官方限额：/tokens/v1 每分钟 300 次，资料页每分钟 60 次
+  dexscreener:
+    plugin: dexscreener
+    params:
+      tokens_path: /tokens/v1/{chain}/{addresses}   # 旧接口：/latest/dex/tokens/{addresses}
+    rate_limit:
+      rate_per_s: 0.5         # 每 2 秒 1 次，远低于官方上限
+      burst: 1
+      max_concurrency: 1
+      timeout_s: 10
 
-# 新币来源（阶段 1）
-sources: []
+# 新币来源。实时运行（memebot run）会同时启用这里所有 enabled 的来源，
+# 同一个币被多个来源发现时，只记录第一个发现它的来源。
+sources:
+  # 主来源：WebSocket 只订阅提到 mint_authority 的交易（= 只有建币交易），地址放在 .env 的 QN_WSS_URL
+  - plugin: rpc_logs
+    params:
+      commitment: confirmed
+      idle_timeout_s: 120     # 这么久没收到任何消息就认为连接已死，重连
+      backfill: true          # 重连后用 HTTP 补抓断线期间的建币交易
+      backfill_max: 300       # 一次最多补多少笔（防止耗尽 HTTP 额度）
+  # 备用来源：DexScreener 最新资料页。只覆盖"有人提交了资料页"的币，发现时间也更晚，默认关闭
+  - plugin: dexscreener_poll
+    enabled: false
+    params:
+      interval_s: 15
+      address_suffix: null    # 例如 "pump" 只保留 pump.fun 靓号地址（非强制约定）
 
 # 筛选检查（阶段 2）：按阶段 A→B→C、同阶段按成本排序执行，不通过立即停止
 checks: []

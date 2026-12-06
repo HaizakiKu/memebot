@@ -7,7 +7,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import socket
+from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
@@ -52,3 +55,34 @@ def _block_network(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket.socket, "connect", guarded_connect)
     monkeypatch.setattr(socket.socket, "connect_ex", guarded_connect_ex)
     monkeypatch.setattr(socket, "getaddrinfo", guarded_getaddrinfo)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_endpoint_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """测试一律看不到运行环境里真实的 QN_* 端点变量（需要时由测试自己设置假的）。
+
+    这样测试结果不依赖机器上有没有设置密钥，也保证测试绝不会读到真实地址。
+    """
+    for name in ("QN_HTTP_URL", "QN_WSS_URL"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _close_leftover_files(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """测试结束时关闭测试里打开、但没有显式关闭的事件日志和数据库（避免 ResourceWarning）。"""
+    from memebot.storage.journal import Journal
+    from memebot.storage.sqlite import SqliteRepository
+
+    opened: list[Any] = []
+    for cls in (Journal, SqliteRepository):
+        real_init = cls.__init__
+
+        def tracking_init(self: Any, *args: Any, _real: Any = real_init, **kwargs: Any) -> None:
+            _real(self, *args, **kwargs)
+            opened.append(self)
+
+        monkeypatch.setattr(cls, "__init__", tracking_init)
+    yield
+    for obj in opened:
+        with contextlib.suppress(Exception):
+            obj.close()

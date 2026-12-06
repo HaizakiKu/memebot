@@ -78,3 +78,12 @@ def test_rejects_nan_and_empty_kind(tmp_path: Path) -> None:
             j.write("", 1, DAY1)
         with pytest.raises(ValueError):
             j.write("a", float("nan"), DAY1)
+
+
+def test_read_single_file(tmp_path: Path) -> None:
+    with Journal(tmp_path) as j:
+        j.write("a", 1, DAY1 + 10)
+        j.write("a", 2, DAY2 + 10)
+    day2 = tmp_path / "2026-12-06.jsonl"
+    assert journal_files(day2) == [day2]
+    assert [r.data for r in read_journal(day2)] == [2]

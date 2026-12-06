@@ -350,6 +350,8 @@ class SolanaRpcProvider:
     class Params(PluginParams):
         commitment: Literal["processed", "confirmed"] = "confirmed"
         fee_info_ttl_s: float = Field(3600.0, gt=0, description="手续费规则缓存秒数（很少变动）")
+        # QuickNode 文档：Solana 的 HTTP 方法每次 30 额度（核实记录见 docs/VERIFICATION.md）
+        credits_per_call: float = Field(30.0, ge=0, description="每次 HTTP 请求按多少额度记账")
 
     name = "solana_rpc"
 

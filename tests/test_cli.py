@@ -61,7 +61,39 @@ def test_check_config_never_prints_full_endpoint(monkeypatch, capsys) -> None:
     assert "已设置" in out.out
 
 
-@pytest.mark.parametrize("argv", [["run"], ["replay", "x.jsonl"], ["report"]])
-def test_later_phase_commands_say_not_implemented(argv, capsys) -> None:
-    assert cli.main(argv) == cli.EXIT_NOT_IMPLEMENTED
+def test_report_is_not_implemented_yet(capsys) -> None:
+    assert cli.main(["report"]) == cli.EXIT_NOT_IMPLEMENTED
     assert "阶段" in capsys.readouterr().err
+
+
+def test_run_and_replay_report_problems_clearly(tmp_path, capsys) -> None:
+    assert cli.main(["run", "--config", str(tmp_path / "missing.yaml")]) == cli.EXIT_ERROR
+    cfg = str(REPO_ROOT / "config.example.yaml")
+    assert cli.main(["replay", str(tmp_path / "nope"), "--config", cfg]) == cli.EXIT_ERROR
+    assert "找不到事件日志" in capsys.readouterr().err
+    (tmp_path / "empty").mkdir()
+    assert cli.main(["replay", str(tmp_path / "empty"), "--config", cfg]) == cli.EXIT_ERROR
+    assert "空的" in capsys.readouterr().err
+
+
+def test_tests_never_see_real_endpoint_env() -> None:
+    import os
+
+    assert "QN_HTTP_URL" not in os.environ and "QN_WSS_URL" not in os.environ
+
+
+def test_replay_command_on_recorded_notifications(tmp_path, capsys) -> None:
+    import json
+
+    from memebot.sources.rpc_logs import KIND_NOTIFICATION
+    from memebot.storage.journal import Journal
+    from tests.test_sources_rpc_logs import FAILED, OK, notification
+
+    with Journal(tmp_path / "journal") as j:
+        for i, item in enumerate([*OK[:3], FAILED[0], OK[0]]):
+            msg = json.loads(notification(item))["params"]["result"]
+            j.write(KIND_NOTIFICATION, msg, 1_796_500_000.0 + i)
+    cfg = str(REPO_ROOT / "config.example.yaml")
+    assert cli.main(["replay", str(tmp_path / "journal"), "--config", cfg]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "新币：3" in out and "时间跨度：2 秒" in out

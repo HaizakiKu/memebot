@@ -93,9 +93,12 @@ class Journal:
         self.close()
 
 
-def journal_files(directory: str | Path) -> list[Path]:
-    """按日期排序的全部日志文件。"""
-    return sorted(Path(directory).glob("*.jsonl"))
+def journal_files(path: str | Path) -> list[Path]:
+    """按日期排序的全部日志文件。也可以直接给一个 .jsonl 文件（只读这一天）。"""
+    p = Path(path)
+    if p.is_file():
+        return [p]
+    return sorted(p.glob("*.jsonl"))
 
 
 def read_journal(
