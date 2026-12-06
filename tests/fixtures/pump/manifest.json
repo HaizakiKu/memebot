@@ -1,0 +1,25 @@
+{
+ "recorded_at_utc": "2026-12-06T06:22:45+00:00",
+ "rpc": "Solana 官方公共 RPC（mainnet-beta）",
+ "dex": "DexScreener 公共 API",
+ "commitment": "confirmed",
+ "requests": {
+  "public_rpc": 52,
+  "dexscreener": 3
+ },
+ "rate_limited": {
+  "public_rpc": 2,
+  "dexscreener": 0
+ },
+ "counts": {
+  "create_signatures": 1000,
+  "program_signatures": 1000,
+  "create_transactions": 33,
+  "create_transactions_failed": 3,
+  "trade_transactions": 10,
+  "accounts": 62,
+  "mints": 30
+ },
+ "idl": "pump_subset.json",
+ "note": "仅含公开链上数据与公开 API 返回，不含任何端点地址或密钥；DexScreener 返回中的网址已替换为占位符"
+}

@@ -1,0 +1,1239 @@
+{
+ "x-provenance": {
+  "source": "https://github.com/pump-fun/pump-public-docs/blob/e244b35ba70864c029411e81ed1bbd4dee4d2926/idl/pump.json",
+  "commit": "e244b35ba70864c029411e81ed1bbd4dee4d2926",
+  "source_sha256": "a6c28543705f154d55215f6b12ecebdd1208bde6b68ea3b0dd30021b522a09c7",
+  "extracted_on": "2026-12-06",
+  "note": "官方 IDL 的子集，由 tools/extract_idl_subset.py 生成，请勿手改"
+ },
+ "address": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+ "metadata": {
+  "name": "pump",
+  "version": "0.1.0",
+  "spec": "0.1.0",
+  "description": "Created with Anchor"
+ },
+ "instructions": [
+  {
+   "name": "create",
+   "discriminator": [
+    24,
+    30,
+    200,
+    40,
+    5,
+    28,
+    7,
+    119
+   ],
+   "accounts": [
+    "mint",
+    "mint_authority",
+    "bonding_curve",
+    "associated_bonding_curve",
+    "global",
+    "mpl_token_metadata",
+    "metadata",
+    "user",
+    "system_program",
+    "token_program",
+    "associated_token_program",
+    "rent",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "name",
+     "type": "string"
+    },
+    {
+     "name": "symbol",
+     "type": "string"
+    },
+    {
+     "name": "uri",
+     "type": "string"
+    },
+    {
+     "name": "creator",
+     "type": "pubkey"
+    }
+   ]
+  },
+  {
+   "name": "create_v2",
+   "discriminator": [
+    214,
+    144,
+    76,
+    236,
+    95,
+    139,
+    49,
+    180
+   ],
+   "accounts": [
+    "mint",
+    "mint_authority",
+    "bonding_curve",
+    "associated_bonding_curve",
+    "global",
+    "user",
+    "system_program",
+    "token_program",
+    "associated_token_program",
+    "mayhem_program_id",
+    "global_params",
+    "sol_vault",
+    "mayhem_state",
+    "mayhem_token_vault",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "name",
+     "type": "string"
+    },
+    {
+     "name": "symbol",
+     "type": "string"
+    },
+    {
+     "name": "uri",
+     "type": "string"
+    },
+    {
+     "name": "creator",
+     "type": "pubkey"
+    },
+    {
+     "name": "is_mayhem_mode",
+     "type": "bool"
+    },
+    {
+     "name": "is_cashback_enabled",
+     "type": {
+      "defined": {
+       "name": "OptionBool"
+      }
+     }
+    },
+    {
+     "name": "creator_fee_bps",
+     "type": {
+      "defined": {
+       "name": "OptionU64"
+      }
+     }
+    },
+    {
+     "name": "is_holder_reward",
+     "type": {
+      "defined": {
+       "name": "OptionBool"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "buy",
+   "discriminator": [
+    102,
+    6,
+    61,
+    18,
+    1,
+    218,
+    235,
+    234
+   ],
+   "accounts": [
+    "global",
+    "fee_recipient",
+    "mint",
+    "bonding_curve",
+    "associated_bonding_curve",
+    "associated_user",
+    "user",
+    "system_program",
+    "token_program",
+    "creator_vault",
+    "event_authority",
+    "program",
+    "global_volume_accumulator",
+    "user_volume_accumulator",
+    "fee_config",
+    "fee_program"
+   ],
+   "args": [
+    {
+     "name": "amount",
+     "type": "u64"
+    },
+    {
+     "name": "max_sol_cost",
+     "type": "u64"
+    },
+    {
+     "name": "track_volume",
+     "type": {
+      "defined": {
+       "name": "OptionBool"
+      }
+     }
+    },
+    {
+     "name": "partial_fill",
+     "type": {
+      "defined": {
+       "name": "OptionBool"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "buy_v2",
+   "discriminator": [
+    184,
+    23,
+    238,
+    97,
+    103,
+    197,
+    211,
+    61
+   ],
+   "accounts": [
+    "global",
+    "base_mint",
+    "quote_mint",
+    "base_token_program",
+    "quote_token_program",
+    "associated_token_program",
+    "fee_recipient",
+    "associated_quote_fee_recipient",
+    "buyback_fee_recipient",
+    "associated_quote_buyback_fee_recipient",
+    "bonding_curve",
+    "associated_base_bonding_curve",
+    "associated_quote_bonding_curve",
+    "user",
+    "associated_base_user",
+    "associated_quote_user",
+    "creator_vault",
+    "associated_creator_vault",
+    "sharing_config",
+    "global_volume_accumulator",
+    "user_volume_accumulator",
+    "associated_user_volume_accumulator",
+    "fee_config",
+    "fee_program",
+    "system_program",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "amount",
+     "type": "u64"
+    },
+    {
+     "name": "max_sol_cost",
+     "type": "u64"
+    },
+    {
+     "name": "partial_fill",
+     "type": {
+      "defined": {
+       "name": "OptionBool"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "buy_v3",
+   "discriminator": [
+    7,
+    5,
+    29,
+    196,
+    245,
+    23,
+    101,
+    80
+   ],
+   "accounts": [
+    "global",
+    "base_mint",
+    "quote_mint",
+    "base_token_program",
+    "quote_token_program",
+    "bonding_curve",
+    "associated_base_bonding_curve",
+    "associated_quote_bonding_curve",
+    "user",
+    "associated_base_user",
+    "associated_quote_user",
+    "user_volume_accumulator",
+    "fee_config",
+    "buyback_fee_recipient",
+    "system_program",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "amount",
+     "type": "u64"
+    },
+    {
+     "name": "max_sol_cost",
+     "type": "u64"
+    },
+    {
+     "name": "partial_fill",
+     "type": {
+      "defined": {
+       "name": "OptionBool"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "buy_exact_sol_in",
+   "discriminator": [
+    56,
+    252,
+    116,
+    8,
+    158,
+    223,
+    205,
+    95
+   ],
+   "accounts": [
+    "global",
+    "fee_recipient",
+    "mint",
+    "bonding_curve",
+    "associated_bonding_curve",
+    "associated_user",
+    "user",
+    "system_program",
+    "token_program",
+    "creator_vault",
+    "event_authority",
+    "program",
+    "global_volume_accumulator",
+    "user_volume_accumulator",
+    "fee_config",
+    "fee_program"
+   ],
+   "args": [
+    {
+     "name": "spendable_sol_in",
+     "type": "u64"
+    },
+    {
+     "name": "min_tokens_out",
+     "type": "u64"
+    },
+    {
+     "name": "track_volume",
+     "type": {
+      "defined": {
+       "name": "OptionBool"
+      }
+     }
+    },
+    {
+     "name": "partial_fill",
+     "type": {
+      "defined": {
+       "name": "OptionBool"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "buy_exact_quote_in_v2",
+   "discriminator": [
+    194,
+    171,
+    28,
+    70,
+    104,
+    77,
+    91,
+    47
+   ],
+   "accounts": [
+    "global",
+    "base_mint",
+    "quote_mint",
+    "base_token_program",
+    "quote_token_program",
+    "associated_token_program",
+    "fee_recipient",
+    "associated_quote_fee_recipient",
+    "buyback_fee_recipient",
+    "associated_quote_buyback_fee_recipient",
+    "bonding_curve",
+    "associated_base_bonding_curve",
+    "associated_quote_bonding_curve",
+    "user",
+    "associated_base_user",
+    "associated_quote_user",
+    "creator_vault",
+    "associated_creator_vault",
+    "sharing_config",
+    "global_volume_accumulator",
+    "user_volume_accumulator",
+    "associated_user_volume_accumulator",
+    "fee_config",
+    "fee_program",
+    "system_program",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "spendable_quote_in",
+     "type": "u64"
+    },
+    {
+     "name": "min_tokens_out",
+     "type": "u64"
+    },
+    {
+     "name": "partial_fill",
+     "type": {
+      "defined": {
+       "name": "OptionBool"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "buy_exact_quote_in_v3",
+   "discriminator": [
+    225,
+    247,
+    80,
+    30,
+    213,
+    179,
+    132,
+    136
+   ],
+   "accounts": [
+    "global",
+    "base_mint",
+    "quote_mint",
+    "base_token_program",
+    "quote_token_program",
+    "bonding_curve",
+    "associated_base_bonding_curve",
+    "associated_quote_bonding_curve",
+    "user",
+    "associated_base_user",
+    "associated_quote_user",
+    "user_volume_accumulator",
+    "fee_config",
+    "buyback_fee_recipient",
+    "system_program",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "spendable_quote_in",
+     "type": "u64"
+    },
+    {
+     "name": "min_tokens_out",
+     "type": "u64"
+    },
+    {
+     "name": "partial_fill",
+     "type": {
+      "defined": {
+       "name": "OptionBool"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "sell",
+   "discriminator": [
+    51,
+    230,
+    133,
+    164,
+    1,
+    127,
+    131,
+    173
+   ],
+   "accounts": [
+    "global",
+    "fee_recipient",
+    "mint",
+    "bonding_curve",
+    "associated_bonding_curve",
+    "associated_user",
+    "user",
+    "system_program",
+    "creator_vault",
+    "token_program",
+    "event_authority",
+    "program",
+    "fee_config",
+    "fee_program"
+   ],
+   "args": [
+    {
+     "name": "amount",
+     "type": "u64"
+    },
+    {
+     "name": "min_sol_output",
+     "type": "u64"
+    }
+   ]
+  },
+  {
+   "name": "sell_v2",
+   "discriminator": [
+    93,
+    246,
+    130,
+    60,
+    231,
+    233,
+    64,
+    178
+   ],
+   "accounts": [
+    "global",
+    "base_mint",
+    "quote_mint",
+    "base_token_program",
+    "quote_token_program",
+    "associated_token_program",
+    "fee_recipient",
+    "associated_quote_fee_recipient",
+    "buyback_fee_recipient",
+    "associated_quote_buyback_fee_recipient",
+    "bonding_curve",
+    "associated_base_bonding_curve",
+    "associated_quote_bonding_curve",
+    "user",
+    "associated_base_user",
+    "associated_quote_user",
+    "creator_vault",
+    "associated_creator_vault",
+    "sharing_config",
+    "user_volume_accumulator",
+    "associated_user_volume_accumulator",
+    "fee_config",
+    "fee_program",
+    "system_program",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "amount",
+     "type": "u64"
+    },
+    {
+     "name": "min_sol_output",
+     "type": "u64"
+    }
+   ]
+  },
+  {
+   "name": "sell_v3",
+   "discriminator": [
+    28,
+    146,
+    222,
+    119,
+    38,
+    196,
+    105,
+    213
+   ],
+   "accounts": [
+    "global",
+    "base_mint",
+    "quote_mint",
+    "base_token_program",
+    "quote_token_program",
+    "bonding_curve",
+    "associated_base_bonding_curve",
+    "associated_quote_bonding_curve",
+    "user",
+    "associated_base_user",
+    "associated_quote_user",
+    "user_volume_accumulator",
+    "fee_config",
+    "buyback_fee_recipient",
+    "system_program",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "amount",
+     "type": "u64"
+    },
+    {
+     "name": "min_sol_output",
+     "type": "u64"
+    }
+   ]
+  }
+ ],
+ "accounts": [
+  {
+   "name": "BondingCurve",
+   "discriminator": [
+    23,
+    183,
+    248,
+    55,
+    96,
+    216,
+    172,
+    96
+   ]
+  },
+  {
+   "name": "Global",
+   "discriminator": [
+    167,
+    232,
+    232,
+    177,
+    200,
+    108,
+    114,
+    127
+   ]
+  }
+ ],
+ "events": [
+  {
+   "name": "CompleteEvent",
+   "discriminator": [
+    95,
+    114,
+    97,
+    156,
+    212,
+    46,
+    152,
+    8
+   ]
+  },
+  {
+   "name": "CreateEvent",
+   "discriminator": [
+    27,
+    114,
+    169,
+    77,
+    222,
+    235,
+    99,
+    118
+   ]
+  },
+  {
+   "name": "TradeEvent",
+   "discriminator": [
+    189,
+    219,
+    127,
+    211,
+    78,
+    230,
+    97,
+    238
+   ]
+  }
+ ],
+ "types": [
+  {
+   "name": "BondingCurve",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "virtual_token_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "virtual_quote_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "real_token_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "real_quote_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "token_total_supply",
+      "type": "u64"
+     },
+     {
+      "name": "complete",
+      "type": "bool"
+     },
+     {
+      "name": "creator",
+      "type": "pubkey"
+     },
+     {
+      "name": "is_mayhem_mode",
+      "type": "bool"
+     },
+     {
+      "name": "is_cashback_coin",
+      "type": "bool"
+     },
+     {
+      "name": "quote_mint",
+      "type": "pubkey"
+     },
+     {
+      "name": "creator_fee_bps",
+      "type": "u64"
+     },
+     {
+      "name": "can_edit_creator_fee",
+      "type": "bool"
+     },
+     {
+      "name": "is_holder_reward",
+      "type": "bool"
+     },
+     {
+      "name": "creator_fee",
+      "type": "u64"
+     },
+     {
+      "name": "protocol_fees",
+      "type": "u64"
+     },
+     {
+      "name": "depth",
+      "type": "u8"
+     },
+     {
+      "name": "initial_virtual_quote_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "post_complete_base_out",
+      "type": "u64"
+     },
+     {
+      "name": "post_complete_quote_in",
+      "type": "u64"
+     },
+     {
+      "name": "created_at_slot",
+      "type": "u64"
+     },
+     {
+      "name": "tax_exempt_creator",
+      "type": "pubkey"
+     }
+    ]
+   }
+  },
+  {
+   "name": "CompleteEvent",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "user",
+      "type": "pubkey"
+     },
+     {
+      "name": "mint",
+      "type": "pubkey"
+     },
+     {
+      "name": "bonding_curve",
+      "type": "pubkey"
+     },
+     {
+      "name": "timestamp",
+      "type": "i64"
+     },
+     {
+      "name": "quote_mint",
+      "type": "pubkey"
+     }
+    ]
+   }
+  },
+  {
+   "name": "CreateEvent",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "name",
+      "type": "string"
+     },
+     {
+      "name": "symbol",
+      "type": "string"
+     },
+     {
+      "name": "uri",
+      "type": "string"
+     },
+     {
+      "name": "mint",
+      "type": "pubkey"
+     },
+     {
+      "name": "bonding_curve",
+      "type": "pubkey"
+     },
+     {
+      "name": "user",
+      "type": "pubkey"
+     },
+     {
+      "name": "creator",
+      "type": "pubkey"
+     },
+     {
+      "name": "timestamp",
+      "type": "i64"
+     },
+     {
+      "name": "virtual_token_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "virtual_sol_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "real_token_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "token_total_supply",
+      "type": "u64"
+     },
+     {
+      "name": "token_program",
+      "type": "pubkey"
+     },
+     {
+      "name": "is_mayhem_mode",
+      "type": "bool"
+     },
+     {
+      "name": "is_cashback_enabled",
+      "type": "bool"
+     },
+     {
+      "name": "quote_mint",
+      "type": "pubkey"
+     },
+     {
+      "name": "virtual_quote_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "creator_fee_bps",
+      "type": "u64"
+     },
+     {
+      "name": "is_holder_reward",
+      "type": "bool"
+     },
+     {
+      "name": "depth",
+      "type": "u8"
+     }
+    ]
+   }
+  },
+  {
+   "name": "Global",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "initialized",
+      "type": "bool"
+     },
+     {
+      "name": "authority",
+      "type": "pubkey"
+     },
+     {
+      "name": "fee_recipient",
+      "type": "pubkey"
+     },
+     {
+      "name": "initial_virtual_token_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "initial_virtual_sol_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "initial_real_token_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "token_total_supply",
+      "type": "u64"
+     },
+     {
+      "name": "fee_basis_points",
+      "type": "u64"
+     },
+     {
+      "name": "withdraw_authority",
+      "type": "pubkey"
+     },
+     {
+      "name": "enable_migrate",
+      "type": "bool"
+     },
+     {
+      "name": "pool_migration_fee",
+      "type": "u64"
+     },
+     {
+      "name": "creator_fee_basis_points",
+      "type": "u64"
+     },
+     {
+      "name": "fee_recipients",
+      "type": {
+       "array": [
+        "pubkey",
+        7
+       ]
+      }
+     },
+     {
+      "name": "set_creator_authority",
+      "type": "pubkey"
+     },
+     {
+      "name": "admin_set_creator_authority",
+      "type": "pubkey"
+     },
+     {
+      "name": "create_v2_enabled",
+      "type": "bool"
+     },
+     {
+      "name": "whitelist_pda",
+      "type": "pubkey"
+     },
+     {
+      "name": "reserved_fee_recipient",
+      "type": "pubkey"
+     },
+     {
+      "name": "mayhem_mode_enabled",
+      "type": "bool"
+     },
+     {
+      "name": "reserved_fee_recipients",
+      "type": {
+       "array": [
+        "pubkey",
+        7
+       ]
+      }
+     },
+     {
+      "name": "is_cashback_enabled",
+      "type": "bool"
+     },
+     {
+      "name": "buyback_fee_recipients",
+      "type": {
+       "array": [
+        "pubkey",
+        8
+       ]
+      }
+     },
+     {
+      "name": "buyback_basis_points",
+      "type": "u64"
+     },
+     {
+      "name": "initial_virtual_quote_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "whitelisted_quote_mints",
+      "type": {
+       "array": [
+        "pubkey",
+        1
+       ]
+      }
+     },
+     {
+      "name": "creator_fee_configurable",
+      "type": "bool"
+     },
+     {
+      "name": "max_configurable_creator_fee_bps",
+      "type": "u64"
+     },
+     {
+      "name": "holder_reward_claim_authority",
+      "type": "pubkey"
+     },
+     {
+      "name": "is_holder_reward_enabled",
+      "type": "bool"
+     },
+     {
+      "name": "max_curve_depth",
+      "type": "u8"
+     },
+     {
+      "name": "min_configurable_creator_fee_bps",
+      "type": "u64"
+     },
+     {
+      "name": "block0_tax_bps",
+      "type": "u64"
+     }
+    ]
+   }
+  },
+  {
+   "name": "OptionBool",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     "bool"
+    ]
+   }
+  },
+  {
+   "name": "OptionU64",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     "u64"
+    ]
+   }
+  },
+  {
+   "name": "Shareholder",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "address",
+      "type": "pubkey"
+     },
+     {
+      "name": "share_bps",
+      "type": "u16"
+     }
+    ]
+   }
+  },
+  {
+   "name": "TradeEvent",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "mint",
+      "type": "pubkey"
+     },
+     {
+      "name": "sol_amount",
+      "type": "u64"
+     },
+     {
+      "name": "token_amount",
+      "type": "u64"
+     },
+     {
+      "name": "is_buy",
+      "type": "bool"
+     },
+     {
+      "name": "user",
+      "type": "pubkey"
+     },
+     {
+      "name": "timestamp",
+      "type": "i64"
+     },
+     {
+      "name": "virtual_sol_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "virtual_token_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "real_sol_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "real_token_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "fee_recipient",
+      "type": "pubkey"
+     },
+     {
+      "name": "fee_basis_points",
+      "type": "u64"
+     },
+     {
+      "name": "fee",
+      "type": "u64"
+     },
+     {
+      "name": "creator",
+      "type": "pubkey"
+     },
+     {
+      "name": "creator_fee_basis_points",
+      "type": "u64"
+     },
+     {
+      "name": "creator_fee",
+      "type": "u64"
+     },
+     {
+      "name": "track_volume",
+      "type": "bool"
+     },
+     {
+      "name": "total_unclaimed_tokens",
+      "type": "u64"
+     },
+     {
+      "name": "total_claimed_tokens",
+      "type": "u64"
+     },
+     {
+      "name": "current_sol_volume",
+      "type": "u64"
+     },
+     {
+      "name": "last_update_timestamp",
+      "type": "i64"
+     },
+     {
+      "name": "ix_name",
+      "type": "string"
+     },
+     {
+      "name": "mayhem_mode",
+      "type": "bool"
+     },
+     {
+      "name": "cashback_fee_basis_points",
+      "type": "u64"
+     },
+     {
+      "name": "cashback",
+      "type": "u64"
+     },
+     {
+      "name": "buyback_fee_basis_points",
+      "type": "u64"
+     },
+     {
+      "name": "buyback_fee",
+      "type": "u64"
+     },
+     {
+      "name": "shareholders",
+      "type": {
+       "vec": {
+        "defined": {
+         "name": "Shareholder"
+        }
+       }
+      }
+     },
+     {
+      "name": "quote_mint",
+      "type": "pubkey"
+     },
+     {
+      "name": "quote_amount",
+      "type": "u64"
+     },
+     {
+      "name": "virtual_quote_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "real_quote_reserves",
+      "type": "u64"
+     },
+     {
+      "name": "holder_rewards_bps",
+      "type": "u64"
+     },
+     {
+      "name": "holder_rewards",
+      "type": "u64"
+     },
+     {
+      "name": "creator_fee_unclaimed",
+      "type": "u64"
+     },
+     {
+      "name": "quote_transfer_fee",
+      "type": "u64"
+     },
+     {
+      "name": "block0_fee",
+      "type": "u64"
+     }
+    ]
+   }
+  }
+ ]
+}
