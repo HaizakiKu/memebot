@@ -21,6 +21,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
 from memebot.chain.pump import PumpConfig
+from memebot.checks.settings import FilterSettings
 from memebot.core import registry
 from memebot.core.budget import BudgetSettings
 from memebot.core.logging import redact_url, register_secret
@@ -98,6 +99,7 @@ class AppConfig(_Strict):
     chain: ChainSettings = Field(default_factory=ChainSettings)
     providers: dict[str, ProviderSpec] = Field(default_factory=dict)
     sources: list[PluginSpec] = Field(default_factory=list)
+    filter: FilterSettings = Field(default_factory=FilterSettings)
     checks: list[PluginSpec] = Field(default_factory=list)
     exits: list[PluginSpec] = Field(default_factory=list)
     risk_rules: list[PluginSpec] = Field(default_factory=list)

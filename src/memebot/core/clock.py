@@ -30,6 +30,10 @@ class Clock(Protocol):
         """等待指定秒数。"""
         ...
 
+    async def sleep_until(self, t: float) -> None:
+        """等到时刻 t（UNIX 秒）。t 已经过去时立即返回。"""
+        ...
+
 
 class SystemClock:
     """真实时钟。"""
@@ -42,6 +46,9 @@ class SystemClock:
 
     async def sleep(self, seconds: float) -> None:
         await asyncio.sleep(max(0.0, seconds))
+
+    async def sleep_until(self, t: float) -> None:
+        await asyncio.sleep(max(0.0, t - time.time()))
 
 
 class FakeClock:

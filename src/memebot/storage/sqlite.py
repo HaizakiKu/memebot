@@ -402,6 +402,14 @@ class SqliteRepository:
         ).fetchall()
         return {r["category"]: CategoryUsage(r["credits"], r["bytes"], r["calls"]) for r in rows}
 
+    def count_tokens_by_creator(self, creator: str, *, before_ts: float, exclude_mint: str) -> int:
+        """某个创建者在 before_ts 之前（不含）被发现过多少个币（用于 creator_history 检查）。"""
+        row = self._conn.execute(
+            "SELECT COUNT(*) FROM tokens WHERE creator = ? AND detected_ts < ? AND mint != ?",
+            (creator, before_ts, exclude_mint),
+        ).fetchone()
+        return int(row[0])
+
     def count_rows(self, table: str) -> int:
         """统计某张表的行数（测试和诊断用）。表名只允许来自已知表，防止 SQL 注入。"""
         known = {

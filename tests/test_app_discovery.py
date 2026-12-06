@@ -116,11 +116,12 @@ def test_live_then_replay_gives_identical_tokens(
 
     # ---- 重放：同一份事件日志 → 新数据库，结果必须一模一样 ----
     replay_db = tmp_path / "replay.db"
-    replay_stats = run_virtual(
+    replay_stats, replay_pipeline = run_virtual(
         run_replay(cfg, cfg.data_dir / "journal", clock=VirtualClock(), db_path=str(replay_db)),
         start=0.0,
     )
     assert replay_stats.new_tokens == 33 and replay_stats.events == stats.events
+    assert replay_pipeline is None and wiring.pipeline is None  # 这个测试没有配置检查
     assert _tokens(replay_db) == live_tokens
 
 

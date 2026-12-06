@@ -103,6 +103,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
 def cmd_run(args: argparse.Namespace) -> int:
     from memebot.app.config import load_secrets
     from memebot.app.discovery import format_summary, run_live
+    from memebot.checks.pipeline import format_funnel
     from memebot.core.clock import SystemClock
 
     try:
@@ -116,7 +117,10 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(f"[错误] {problem}", file=sys.stderr)
         return EXIT_ERROR
     setup_logging(cfg.logging.level)
-    print("阶段 1：只发现并记录新币（不筛选、不模拟交易）。按 Ctrl+C 正常停止。")
+    if any(c.enabled for c in cfg.checks):
+        print("阶段 2：发现新币并筛选（不模拟交易）。按 Ctrl+C 正常停止。")
+    else:
+        print("没有配置检查：只发现并记录新币。按 Ctrl+C 正常停止。")
     try:
         stats, wiring, budget = asyncio.run(
             run_live(
@@ -141,11 +145,14 @@ def cmd_run(args: argparse.Namespace) -> int:
             limiters=wiring.limiters,
         )
     )
+    if wiring.pipeline is not None:
+        print(format_funnel(wiring.pipeline.stats, wiring.pipeline.checks))
     return EXIT_OK
 
 
 def cmd_replay(args: argparse.Namespace) -> int:
     from memebot.app.discovery import format_summary, run_replay
+    from memebot.checks.pipeline import format_funnel
     from memebot.core.virtual_time import VirtualClock, run_virtual
     from memebot.storage.journal import read_journal
 
@@ -165,13 +172,15 @@ def cmd_replay(args: argparse.Namespace) -> int:
         return EXIT_ERROR
     try:
         # 严格虚拟时间：从第一条记录的时刻开始，按记录时间推进，不真的等待
-        stats = run_virtual(
+        stats, pipeline = run_virtual(
             run_replay(cfg, journal, clock=VirtualClock(), db_path=args.db), start=first.ts
         )
     except ConfigError as e:
         print(safe_str(e), file=sys.stderr)
         return EXIT_ERROR
     print(format_summary(stats, title=f"重放汇总（{journal}）"))
+    if pipeline is not None:
+        print(format_funnel(pipeline.stats, pipeline.checks))
     return EXIT_OK
 
 

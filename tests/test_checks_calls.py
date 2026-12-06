@@ -1,0 +1,121 @@
+"""检查用的外部输入记录与重放（checks/calls.py）以及批量合并器。全部在虚拟时间里跑。"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import pytest
+
+from memebot.checks.calls import (
+    KIND_CALL,
+    Batcher,
+    CallFailed,
+    LiveCallLog,
+    ReplayCallLog,
+    ReplayMissing,
+)
+from memebot.core.virtual_time import VirtualClock, run_virtual
+from memebot.storage.journal import Journal, read_journal
+
+START = 1_796_500_000.0
+
+
+def test_live_records_then_replay_returns_same_values_at_same_times(tmp_path: Path) -> None:
+    async def live() -> list[tuple[object, float]]:
+        clock = VirtualClock()
+        log = LiveCallLog(clock, Journal(tmp_path))
+        out = []
+
+        async def slow(v: object, delay: float) -> object:
+            await clock.sleep(delay)
+            return v
+
+        out.append(await log.call("dex:A", lambda: slow({"p": 1}, 0.4)))
+        out.append(await log.call("dex:A", lambda: slow(None, 2.0)))
+        out.append(await log.call("db:A", lambda: slow(3, 0.0)))
+
+        async def boom() -> object:
+            await clock.sleep(1.0)
+            raise TimeoutError("超时了")
+
+        with pytest.raises(CallFailed, match="TimeoutError: 超时了"):
+            await log.call("rpc:A", boom)
+        log.submitted("A")
+        log.cancelled("B")
+        return out
+
+    recorded = run_virtual(live(), start=START)
+    assert [ts - START for _, ts in recorded] == pytest.approx([0.4, 2.4, 2.4])
+    kinds = [r.kind for r in read_journal(tmp_path)]
+    assert kinds.count(KIND_CALL) == 4
+
+    async def replay() -> list[tuple[object, float]]:
+        clock = VirtualClock()
+        log = ReplayCallLog.from_journal(tmp_path, clock)
+        assert log.should_evaluate("A") and not log.should_evaluate("B")
+        assert not log.should_evaluate("C")  # 实时没送检过
+
+        async def never() -> object:
+            raise AssertionError("重放不应访问外部服务")
+
+        out = [await log.call("dex:A", never), await log.call("dex:A", never)]
+        out.append(await log.call("db:A", never))
+        assert clock.now() == pytest.approx(START + 2.4)  # 睡到了当时取到数据的时刻
+        with pytest.raises(CallFailed, match="TimeoutError: 超时了"):
+            await log.call("rpc:A", never)
+        with pytest.raises(ReplayMissing):
+            await log.call("dex:A", never)  # 记录用完了
+        assert log.unused() == 0 and log.missing == 1
+        return out
+
+    assert run_virtual(replay(), start=START) == recorded
+
+
+def test_replay_of_old_journal_evaluates_everything(tmp_path: Path) -> None:
+    async def go() -> None:
+        log = ReplayCallLog.from_journal(tmp_path, VirtualClock())
+        assert log.legacy and log.should_evaluate("anything")
+
+    Journal(tmp_path).close()
+    run_virtual(go(), start=START)
+
+
+def test_batcher_merges_by_window_and_size() -> None:
+    calls: list[list[str]] = []
+
+    async def fetch_many(keys: list[str]) -> dict[str, int]:
+        calls.append(keys)
+        await asyncio.sleep(0.5)
+        return {k: len(k) for k in keys if k != "missing"}
+
+    async def go() -> None:
+        clock = VirtualClock()
+        b: Batcher[str, int] = Batcher(fetch_many, max_size=3, window_s=1.0, clock=clock)
+
+        async def later(key: str, delay: float) -> int | None:
+            await clock.sleep(delay)
+            return await b.get(key)
+
+        got = await asyncio.gather(
+            later("a", 0), later("bb", 0.2), later("missing", 0.9), later("dddd", 1.5)
+        )
+        assert got == [1, 2, None, 4]
+        # 前 3 个凑满立即发；第 4 个单独等满 1 秒窗口
+        assert calls == [["a", "bb", "missing"], ["dddd"]]
+        assert clock.now() == pytest.approx(START + 1.5 + 1.0 + 0.5)
+        await b.aclose()
+
+    run_virtual(go(), start=START)
+
+
+def test_batcher_failure_reaches_every_waiter() -> None:
+    async def fetch_many(keys: list[str]) -> dict[str, int]:
+        raise ConnectionError("挂了")
+
+    async def go() -> None:
+        b: Batcher[str, int] = Batcher(fetch_many, max_size=10, window_s=0.1, clock=VirtualClock())
+        results = await asyncio.gather(b.get("x"), b.get("y"), return_exceptions=True)
+        assert all(isinstance(r, ConnectionError) for r in results)
+
+    run_virtual(go(), start=START)
