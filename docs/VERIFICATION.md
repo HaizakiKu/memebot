@@ -213,7 +213,23 @@ quote_mint, virtual_quote_reserves, creator_fee_bps, is_holder_reward, depth。
 | `GET /tokens/v1/{chainId}/{逗号分隔的地址，最多 30 个}`，300 次/分钟，返回交易对数组 | [官方 API 文档](https://docs.dexscreener.com/api/reference)；真实调用成功 |
 | `GET /token-profiles/latest/v1`，60 次/分钟 | 同上；真实调用成功（30 条，28 条为 Solana） |
 | 需求文档里写的 `/latest/dex/tokens/{地址}` **不在当前官方文档中**，但真实调用仍可用（返回 `{"schemaVersion":"1.0.0","pairs":[...]}`） | 默认改用 `/tokens/v1`，路径可配置，两种返回格式都能解析 |
+| 返回的价格可能是 `"0"`（录制数据里 1 个币 `priceNative` 为 0）；非 SOL 报价的交易对可能没有 `priceUsd`（5 个里 4 个没有） | 真实数据；代码把 0 价格当作"没有数据" |
+| 对 SOL 报价的交易对，`priceUsd ÷ priceNative` 就是 SOL 的美元价：24 个交易对算出的值在 58.58–58.64 之间，相互一致 | 真实数据；因此大多数批次不需要额外请求 SOL 价格 |
 | 录到的 30 个新币，录制后约 1–2 分钟查询时**全部已被收录**；`dexId` 为 `pumpfun`，`pairAddress` 就是联合曲线地址；**没有 `liquidity` 字段**；`pairCreatedAt` 等于链上建币的区块时间（所以它不能用来估算 DexScreener 的收录延迟） | 真实数据 |
+
+### 价格交叉验证：联合曲线 vs DexScreener
+
+两个独立来源对同一批币的价格（录制数据：录制脚本先读链上账户，随后再查 DexScreener，两次查询之间有时间差）：
+
+| 结果 | 数量（24 个 SOL 报价、价格非 0 的币） |
+|---|---|
+| 完全一致（差异 < 0.5%） | 14 |
+| 差异 < 2% | 18 |
+| 差异很大（DexScreener 价格是链上的约 1.8–12 倍） | 6 |
+
+一致的部分说明价格公式（虚拟 SOL 储备 ÷ 虚拟代币储备，按 9 位 / 6 位小数换算）与 DexScreener 相同；
+差异大的是两次查询之间价格剧烈变化的币（新币前几分钟很常见），这也说明 DexScreener 价格只能作"低精度"参考。
+测试 `test_price_agrees_with_dexscreener_for_most_coins` 固定了这个结论。
 
 ---
 
@@ -222,4 +238,7 @@ quote_mint, virtual_quote_reserves, creator_fee_bps, is_holder_reward, depth。
 1. `CompleteEvent`（毕业）尚未在真实数据中出现，待录到后验证解码。
 2. QuickNode 对 429 请求是否计费；试用条款原文。
 3. DexScreener 对新币的收录延迟（需要在运行时测量：从我们发现新币到 DexScreener 能查到的时间）。
-4. 本文的推送量估算来自约 50 分钟的样本，阶段 1 之后用实际运行数据持续校正。
+4. 本文的推送量估算来自约 50 分钟的样本。负责人可以用 `memebot run --duration 3600` 在自己的机器上跑 1 小时，
+   结束时的汇总会给出真实的推送字节数和额度消耗，用来校正估算。
+5. 链上和 DexScreener 价格差异大的 6 个币，是否全部是"两次查询之间价格变化"所致，需要用同时刻的数据再验证
+   （阶段 3 记录快照时会同时保存两个来源，可以直接对比）。

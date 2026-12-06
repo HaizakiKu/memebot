@@ -130,6 +130,7 @@ def test_config_errors_are_clear(tmp_path: Path) -> None:
 
     with pytest.raises(ConfigError, match="QN_WSS_URL"):
         run_virtual(go(_config(tmp_path), Secrets()), start=START)
+    assert not (tmp_path / "data").exists()  # 预检失败时不创建任何文件
     with pytest.raises(ConfigError, match="sources 为空"):
         run_virtual(go(_config(tmp_path, sources=[]), SECRETS), start=START)
     with pytest.raises(ConfigError, match="replay"):

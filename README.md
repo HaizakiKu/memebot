@@ -6,8 +6,10 @@ Solana 新币监控 + 筛选 + 模拟交易系统。目标是用数据回答一�
 > ⚠️ 本项目**只做模拟交易（paper）**，不包含任何真实下单功能，不读取、不存储任何钱包私钥或助记词。
 > 报告中的"盈利"只是模拟结果，不构成任何投资建议。
 
-当前进度：**阶段 0（项目骨架）已完成**。完整的运行说明会在阶段 4 补全。
-需求原文见 [docs/SPEC.md](docs/SPEC.md)，规划阶段确认的决策见 [docs/DECISIONS.md](docs/DECISIONS.md)。
+当前进度：**阶段 1（数据来源、数据提供者、事件日志）已完成**，等待确认后进入阶段 2（筛选）。
+完整的运行说明会在阶段 4 补全。
+需求原文见 [docs/SPEC.md](docs/SPEC.md)，已确认的决策见 [docs/DECISIONS.md](docs/DECISIONS.md)，
+外部接口的核实记录（官方出处 + 真实数据验证）见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
 
 ## 安装
 
@@ -46,9 +48,29 @@ pip install -e ".[dev]"
 |---|---|---|
 | `memebot check-config config.yaml` | 校验配置文件和环境变量 | ✅ 可用 |
 | `memebot stop` | 急停：创建 `data/STOP`，系统立即停止开新仓；删除该文件即可恢复 | ✅ 可用 |
-| `memebot run --config config.yaml` | 实时：发现 → 筛选 → 模拟交易 | 阶段 3 |
-| `memebot replay data/journal/xxx.jsonl` | 用历史事件重放 | 阶段 3 |
+| `memebot run --config config.yaml` | 实时运行 | 阶段 1：只发现并记录新币；筛选和模拟交易在阶段 2、3 加入 |
+| `memebot replay [data/journal]` | 用事件日志重放（目录，或单个 `.jsonl` 文件） | 阶段 1：重放"发现"过程 |
 | `memebot report [--csv out.csv]` | 输出分析报告 | 阶段 4 |
+
+### 阶段 1 怎么跑（在你自己的电脑或 VPS 上）
+
+```bash
+cp .env.example .env                  # 填入 QN_HTTP_URL / QN_WSS_URL
+cp config.example.yaml config.yaml
+memebot check-config config.yaml
+memebot run --config config.yaml --duration 3600     # 跑 1 小时；随时可按 Ctrl+C 正常停止
+memebot replay data/journal                            # 用刚才的事件日志重放，结果应与实时一致
+```
+
+运行时每 60 秒打印一次状态（已发现多少新币、HTTP / WebSocket 各用了多少额度、是否已降级），
+结束时打印汇总。产生的文件都在 `data/` 下：
+
+- `data/journal/YYYY-MM-DD.jsonl`：事件日志，收到的原始数据**先写这里再处理**，重放就读它；
+- `data/memebot.db`：SQLite 数据库，`tokens` 表是发现的新币，`budget_usage` 是每天的额度用量，
+  `rate_limit_events` 是被限流的记录。
+
+额度说明：只订阅建币交易，估算 WebSocket 每天约 4 万额度（详见 docs/VERIFICATION.md）。
+默认每日预算 HTTP 20 万、WebSocket 10 万，用到 80% 降级、用完当天停止该类请求。
 
 ## 开发
 
@@ -62,16 +84,18 @@ ruff format .   # 代码格式化
 
 ```
 src/memebot/
-  core/        核心类型、插件注册表、时钟、日志脱敏、限流器、额度预算
-  app/         配置加载、命令行
-  storage/     SQLite 存储（schema.sql 含版本迁移）
-  sources/     新币来源（阶段 1）
-  providers/   行情与链上数据（阶段 1）
+  core/        核心类型、插件注册表、时钟（含严格虚拟时间）、日志脱敏、限流器、额度预算
+  app/         配置加载、命令行、发现运行器
+  chain/       链上数据解析：base58、PDA、IDL 解码、pump 事件、联合曲线公式（idl_data/ 是官方 IDL 子集）
+  storage/     SQLite 存储（schema.sql 含版本迁移）、事件日志、快照库（防未来数据）
+  sources/     新币来源：rpc_logs（WebSocket 只订阅建币）、dexscreener_poll、replay
+  providers/   数据提供者：solana_rpc（读联合曲线）、dexscreener
   checks/      筛选检查插件（阶段 2）
   strategy/    策略与退出规则（阶段 3）
   risk/        风控（阶段 3）
   execution/   模拟券商、成交模型、实盘接口骨架（阶段 3）
-  analytics/   报告（阶段 4）
-tests/         测试
-docs/          需求原文与已确认决策
+  analytics/   推送量/额度估算；报告（阶段 4）
+tools/         录制真实数据、提取 IDL 子集的脚本（只用官方公共 RPC）
+tests/         测试（fixtures/pump/ 是录制的真实公开数据）
+docs/          需求原文、已确认决策、外部接口核实记录
 ```

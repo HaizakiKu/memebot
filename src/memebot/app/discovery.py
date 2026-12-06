@@ -96,6 +96,14 @@ def _provider_params(cfg: AppConfig, provider: str) -> dict[str, Any]:
     return dict(spec.params) if spec is not None else {}
 
 
+def preflight(cfg: AppConfig, secrets: Secrets) -> None:
+    """运行前检查：来源配置、链上地址、所需密钥。不做任何网络或磁盘操作。"""
+    _pump(cfg)
+    names = [name for name, _ in _enabled_sources(cfg)]
+    if "rpc_logs" in names and (secrets.qn_wss_url is None or secrets.qn_http_url is None):
+        raise ConfigError(["rpc_logs 需要环境变量 QN_WSS_URL 和 QN_HTTP_URL（放在 .env）"])
+
+
 def build_live(
     cfg: AppConfig,
     secrets: Secrets,
@@ -226,6 +234,7 @@ async def run_live(
     install_signal_handlers: bool = False,
 ) -> tuple[DiscoveryStats, Wiring, DailyBudget]:
     """实时发现。到达时长 / 条数上限、或收到 Ctrl+C / SIGTERM 时正常收尾。"""
+    preflight(cfg, secrets)  # 配置有问题时，在创建任何文件之前就报错
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     repo = SqliteRepository.open(cfg.storage_params()["path"])
     budget = DailyBudget(cfg.budget, clock)
