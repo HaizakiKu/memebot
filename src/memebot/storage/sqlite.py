@@ -310,8 +310,8 @@ class SqliteRepository:
         self._conn.execute(
             "INSERT INTO fills (run_id, order_id, mint, side, account, status, requested_ts, "
             "fill_ts, delay_s, price_sol, sol_lamports, token_amount, trade_fee_lamports, "
-            "network_fee_lamports, priority_fee_lamports, slippage_bps, quality, failure_reason) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "network_fee_lamports, priority_fee_lamports, slippage_bps, quality, failure_reason, "
+            "rent_lamports) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(run_id, order_id) DO NOTHING",
             (
                 self.run_id,
@@ -332,6 +332,7 @@ class SqliteRepository:
                 fill.slippage_bps,
                 str(fill.quality),
                 fill.failure_reason,
+                fill.rent_lamports,
             ),
         )
 
@@ -364,6 +365,37 @@ class SqliteRepository:
                 p.exit_reason,
                 p.updated_ts,
             ),
+        )
+
+    def save_outcome(self, row: dict[str, Any]) -> None:
+        """写一条结果跟踪记录（同一个币、同一组、同一个检查点只写一次）。"""
+        cols = (
+            "mint",
+            "grp",
+            "label",
+            "planned_ts",
+            "read_ts",
+            "price_sol",
+            "liquidity_sol",
+            "liquidity_usd",
+            "quality",
+            "source",
+            "migrated",
+            "net_return",
+            "rugged",
+            "note",
+        )
+        values = [row.get(c) for c in cols]
+        values[cols.index("quality")] = row.get("quality") or ""
+        values[cols.index("source")] = row.get("source") or ""
+        values[cols.index("note")] = row.get("note") or ""
+        values[cols.index("migrated")] = int(bool(row.get("migrated")))
+        values[cols.index("rugged")] = int(bool(row.get("rugged")))
+        self._conn.execute(
+            f"INSERT INTO outcomes (run_id, {', '.join(cols)}, details_json) "
+            f"VALUES ({', '.join('?' * (len(cols) + 2))}) "
+            "ON CONFLICT(run_id, mint, grp, label) DO NOTHING",
+            (self.run_id, *values, to_json(row.get("details") or {})),
         )
 
     def save_rate_limit_event(self, event: RateLimitEvent) -> None:

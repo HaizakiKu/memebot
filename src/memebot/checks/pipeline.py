@@ -95,7 +95,7 @@ class FilterPipeline:
         services: CheckServices,
         *,
         repo: SqliteRepository | None,
-        on_decision: Callable[[Decision, list[CheckResult]], None] | None = None,
+        on_decision: Callable[[TokenEvent, Decision, list[CheckResult]], None] | None = None,
     ) -> None:
         names = [c.name for c in checks]
         dup = sorted({n for n in names if names.count(n) > 1})
@@ -191,7 +191,7 @@ class FilterPipeline:
         )
         return decision, results
 
-    def _record(self, decision: Decision, results: list[CheckResult]) -> None:
+    def _record(self, token: TokenEvent, decision: Decision, results: list[CheckResult]) -> None:
         if self.repo is not None:
             with self.repo.transaction():
                 for r in results:
@@ -217,7 +217,7 @@ class FilterPipeline:
             elif status == CheckStatus.ERROR:
                 st.error_by[name] += 1
         if self.on_decision is not None:
-            self.on_decision(decision, results)
+            self.on_decision(token, decision, results)
 
     # ---- 并发 ----
 
@@ -237,7 +237,7 @@ class FilterPipeline:
     async def _guarded(self, token: TokenEvent) -> None:
         async with self._sem:
             decision, results = await self.evaluate(token)
-        self._record(decision, results)
+        self._record(token, decision, results)
 
     @property
     def pending(self) -> int:

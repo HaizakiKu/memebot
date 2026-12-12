@@ -316,6 +316,8 @@ class Fill:
     slippage_bps: float = 0.0  # 相对参考价的滑点（基点，1bp = 0.01%）
     quality: PriceQuality = PriceQuality.HIGH
     failure_reason: str = ""
+    # 代币账户租金：买入时新建账户要押租金（正数）；卖光后关闭账户退回（卖出时为正数，表示退回）
+    rent_lamports: int = 0
 
     @property
     def total_fees_lamports(self) -> int:
@@ -327,8 +329,8 @@ class Fill:
         if self.status is FillStatus.FAILED:
             return -(self.network_fee_lamports + self.priority_fee_lamports)
         if self.side is Side.BUY:
-            return -(self.sol_lamports + self.total_fees_lamports)
-        return self.sol_lamports - self.total_fees_lamports
+            return -(self.sol_lamports + self.total_fees_lamports + self.rent_lamports)
+        return self.sol_lamports - self.total_fees_lamports + self.rent_lamports
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,11 +350,51 @@ class Position:
     closed_ts: float | None = None
     exit_reason: str = ""
     updated_ts: float = 0.0
+    # 入场时的流动性（退出规则 LiquidityDrop 用；不入库）
+    entry_liquidity_sol: float | None = field(default=None, compare=False)
+    entry_liquidity_usd: float | None = field(default=None, compare=False)
 
     @property
     def realized_pnl_lamports(self) -> int:
         """已实现盈亏（仅在平仓后有完整意义）。"""
         return self.proceeds_lamports - self.cost_lamports
+
+
+@dataclass(frozen=True, slots=True)
+class RiskState:
+    """风控做判断时看到的账户状态（由模拟券商提供，风控只读）。"""
+
+    account: str
+    now: float
+    balance_lamports: int
+    open_mints: frozenset[str]  # 当前有持仓的币
+    realized_today_lamports: int  # 今天（UTC）已实现盈亏（含失败交易的费用），亏损为负
+    last_buy_ts: Mapping[str, float] = field(default_factory=dict)  # 每个币最近一次买入意图的时刻
+    kill_switch: bool = False  # 急停文件 data/STOP 是否存在
+
+    @property
+    def open_positions(self) -> int:
+        return len(self.open_mints)
+
+
+@dataclass(frozen=True, slots=True)
+class PricePoint:
+    """持仓监控时看到的一个价格点（策略的退出规则只能看到它，看不到之后的数据）。
+
+    - price_sol：每 1 个完整代币多少 SOL
+    - liquidity_sol：联合曲线里的真实 SOL 储备（只有读曲线时才有）
+    - liquidity_usd：DexScreener 的流动性（曲线阶段通常没有）
+    - migrated：已毕业（曲线不能再交易，价格只能来自 DexScreener）
+    """
+
+    mint: str
+    ts: float
+    source: str
+    price_sol: float | None
+    quality: PriceQuality
+    liquidity_sol: float | None = None
+    liquidity_usd: float | None = None
+    migrated: bool = False
 
 
 @dataclass(frozen=True, slots=True)

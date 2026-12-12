@@ -188,3 +188,32 @@ CREATE TABLE budget_usage (
     updated_ts   REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (day, category)
 );
+
+-- @migration 2
+-- 阶段 3：成交记录增加"代币账户租金"；新增"结果跟踪"表
+
+ALTER TABLE fills ADD COLUMN rent_lamports INTEGER NOT NULL DEFAULT 0;
+
+-- 结果跟踪：对通过筛选的币（以及阶段 3 第二步的对照组），在固定币龄的"锚点"和之后的检查点记录价格，
+-- 并按同一套成交模型算"假设在锚点买入、在该检查点卖出"的净收益
+CREATE TABLE outcomes (
+    run_id          TEXT NOT NULL,
+    mint            TEXT NOT NULL,
+    grp             TEXT NOT NULL,          -- passed（通过筛选）/ control（对照组）
+    label           TEXT NOT NULL,          -- anchor / 1m / 5m / 30m / 60m / 24h
+    planned_ts      REAL NOT NULL,
+    read_ts         REAL,                   -- 实际读到的时刻（没读到为 NULL）
+    price_sol       REAL,
+    liquidity_sol   REAL,
+    liquidity_usd   REAL,
+    quality         TEXT NOT NULL DEFAULT '',
+    source          TEXT NOT NULL DEFAULT '',
+    migrated        INTEGER NOT NULL DEFAULT 0,
+    net_return      REAL,                   -- 假设锚点买入、此刻卖出的净收益率（扣全部成本）
+    rugged          INTEGER NOT NULL DEFAULT 0,  -- 是否达到"归零/跑路"判定
+    note            TEXT NOT NULL DEFAULT '',
+    details_json    TEXT NOT NULL DEFAULT '{}',
+    PRIMARY KEY (run_id, mint, grp, label)
+);
+CREATE INDEX idx_outcomes_grp ON outcomes(grp, label);
+
