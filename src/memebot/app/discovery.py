@@ -1,4 +1,4 @@
-"""运行器：发现新币 → 记录 →（配置了检查时）筛选。模拟交易在阶段 3 加入。
+"""运行器：发现新币 → 记录 →（配置了检查时）筛选 → 模拟交易（app/trading.py）。
 
 实时（memebot run）：
     来源（rpc_logs / dexscreener_poll）→ 事件日志（先写）→ 解码 → 数据库 tokens 表
@@ -26,10 +26,11 @@ import httpx
 from pydantic import ValidationError
 
 from memebot.app.config import AppConfig, ConfigError, Secrets
+from memebot.app.trading import TradingEngine
 from memebot.chain.idl import Idl
 from memebot.chain.pump import PumpConfig
 from memebot.checks.base import ChainFetcher, CheckServices, MarketFetcher
-from memebot.checks.calls import LiveCallLog, ReplayCallLog
+from memebot.checks.calls import CallLog, LiveCallLog, ReplayCallLog
 from memebot.checks.pipeline import FilterPipeline, build_checks
 from memebot.core import registry
 from memebot.core.budget import BudgetLevel, DailyBudget
@@ -38,13 +39,17 @@ from memebot.core.logging import get_logger
 from memebot.core.ratelimit import RateLimiter, RateLimitSettings
 from memebot.core.registry import RegistryError
 from memebot.core.types import TokenEvent
+from memebot.execution.paper import PaperBroker
 from memebot.providers.solana_rpc import SolanaRpcClient, SolanaRpcProvider
+from memebot.risk.manager import RiskManager
 from memebot.sources.base import RecordDecoder, Source, merge_streams
 from memebot.sources.dexscreener_poll import DexProfilesDecoder, DexScreenerPollSource
 from memebot.sources.replay import ReplaySource
 from memebot.sources.rpc_logs import Connector, PumpLogsDecoder, websockets_connector
 from memebot.storage.journal import Journal
 from memebot.storage.sqlite import SqliteRepository
+from memebot.tracking.outcomes import OutcomeTracker
+from memebot.tracking.prices import PriceService, fallback_schedule
 
 log = get_logger(__name__)
 
@@ -73,6 +78,7 @@ class Wiring:
     fetchers: list[MarketFetcher | ChainFetcher] = field(default_factory=list)  # 先于 closers 关闭
     rpc: SolanaRpcClient | None = None
     dex: Any = None
+    trading: TradingEngine | None = None
 
 
 def _pump(cfg: AppConfig) -> PumpConfig:
@@ -145,6 +151,79 @@ def _pipeline(cfg: AppConfig, services: CheckServices, repo: SqliteRepository) -
     pump = _pump(cfg)
     checks = build_checks(_enabled_checks(cfg), pump=pump, idl=Idl.from_package(pump.idl_file))
     return FilterPipeline(checks, services, repo=repo)
+
+
+def trading_enabled(cfg: AppConfig) -> bool:
+    return cfg.trading.enabled and bool(_enabled_checks(cfg))
+
+
+def build_trading(
+    cfg: AppConfig,
+    *,
+    calls: CallLog,
+    clock: Clock,
+    repo: SqliteRepository,
+    curve: SolanaRpcProvider | None = None,
+    market: MarketFetcher | None = None,
+) -> TradingEngine:
+    """组装模拟交易：策略（含退出规则）、风控、模拟券商、读价服务、持仓监控、结果跟踪。
+
+    实时：curve / market 是真的读取器；重放：都为 None，读价全部从事件日志取回。
+    """
+    for pkg in ("memebot.strategy", "memebot.risk", "memebot.execution"):
+        registry.discover(pkg)
+    t = cfg.trading
+    exits = [registry.create("exit", e.plugin, e.params) for e in cfg.exits if e.enabled]
+    strategy = registry.create("strategy", t.strategy.plugin, t.strategy.params, exits=exits)
+    rules = [registry.create("risk_rule", r.plugin, r.params) for r in cfg.risk_rules if r.enabled]
+    fill_model = registry.create("fill_model", t.fill_model.plugin, t.fill_model.params)
+    prices = PriceService(
+        calls,
+        clock,
+        curve=curve,
+        market=market,
+        on_snapshot=repo.save_snapshot,
+        fallback_fees=fallback_schedule(
+            t.paper.fallback_protocol_fee_bps, t.paper.fallback_creator_fee_bps
+        ),
+    )
+    broker = PaperBroker(
+        t.paper,
+        prices,
+        fill_model,
+        clock,
+        accounts={t.account: t.paper.exec_latency_s},
+        on_fill=repo.save_fill,
+        on_position=repo.upsert_position,
+    )
+    risk = RiskManager(
+        rules, estimate_buy_cost=broker.estimated_buy_cost, on_decision=repo.save_decision
+    )
+    outcomes = (
+        OutcomeTracker(
+            prices,
+            clock,
+            t.outcomes,
+            paper=t.paper,
+            fill_model=fill_model,
+            on_outcome=repo.save_outcome,
+        )
+        if t.outcomes.enabled
+        else None
+    )
+    return TradingEngine(
+        account=t.account,
+        strategy=strategy,
+        risk=risk,
+        broker=broker,
+        prices=prices,
+        monitor_settings=t.monitor,
+        outcomes=outcomes,
+        calls=calls,
+        clock=clock,
+        repo=repo,
+        stop_file=cfg.stop_file,
+    )
 
 
 def build_live(
@@ -269,6 +348,37 @@ def build_live(
             providers=providers,
         )
         wiring.pipeline = _pipeline(cfg, services, repo)
+        if trading_enabled(cfg):
+            curve: SolanaRpcProvider | None = None
+            if secrets.qn_http_url is not None:
+                # 价格跟踪用单独的客户端：与筛选共用限流器，但额度记在 http_track（各自记账）
+                rpc_params = SolanaRpcProvider.Params(**_provider_params(cfg, "solana_rpc"))
+                track_rpc = SolanaRpcClient(
+                    secrets.qn_http_url.get_secret_value(),
+                    wiring.limiters.setdefault(
+                        "solana_rpc", _limiter(cfg, "solana_rpc", clock, repo)
+                    ),
+                    budget=budget,
+                    budget_category="http_track",
+                    credits_per_call=rpc_params.credits_per_call,
+                    method_credits=rpc_params.method_credits,
+                    transport=rpc_transport,
+                )
+                wiring.closers.append(track_rpc.aclose)
+                curve = SolanaRpcProvider(rpc_params, rpc=track_rpc, pump=pump, clock=clock)
+            else:
+                log.warning("没有 QN_HTTP_URL：模拟成交只能用 DexScreener 价格（低精度）")
+            track_market = MarketFetcher(dex_provider(), clock, window_s=settings.batch_window_s)
+            wiring.fetchers.append(track_market)
+            wiring.trading = build_trading(
+                cfg,
+                calls=services.calls,
+                clock=clock,
+                repo=repo,
+                curve=curve,
+                market=track_market,
+            )
+            wiring.pipeline.on_decision = wiring.trading.on_decision
     return wiring
 
 
@@ -367,7 +477,13 @@ async def run_live(
         started_ts=started,
         commitment=_commitment(cfg),
         config=cfg.model_dump(mode="json"),
-        notes="阶段 2：发现 + 筛选，不模拟交易" if pipeline else "只发现与记录（没有配置检查）",
+        notes=(
+            "发现 + 筛选 + 模拟交易（paper）"
+            if wiring.trading
+            else "发现 + 筛选"
+            if pipeline
+            else "只发现与记录（没有配置检查）"
+        ),
     )
     stats = DiscoveryStats()
     stop = asyncio.Event()
@@ -411,6 +527,10 @@ async def run_live(
             # 来源已经停了；还没判完的币再给一点时间，超时的取消并记录（不写半截结果）
             with contextlib.suppress(Exception):
                 await pipeline.drain(cfg.filter.drain_timeout_s)
+        if wiring.trading is not None:
+            # 还在进行的成交、监控、结果跟踪全部取消（未完成的不写半截结果）
+            with contextlib.suppress(Exception):
+                await wiring.trading.aclose()
         for fetcher in wiring.fetchers:
             with contextlib.suppress(Exception):
                 await fetcher.aclose()
@@ -432,8 +552,8 @@ async def run_replay(
     db_path: str = ":memory:",
     since: float | None = None,
     until: float | None = None,
-) -> tuple[DiscoveryStats, FilterPipeline | None]:
-    """从事件日志重放发现和筛选。clock 用 VirtualClock（在 run_virtual 里运行）。"""
+) -> tuple[DiscoveryStats, FilterPipeline | None, TradingEngine | None]:
+    """从事件日志重放发现、筛选和模拟交易。clock 用 VirtualClock（在 run_virtual 里运行）。"""
     repo = SqliteRepository.open(db_path)
     repo.begin_run(
         "replay-" + datetime.now(tz=UTC).strftime("%Y%m%dT%H%M%SZ"),
@@ -442,6 +562,7 @@ async def run_replay(
         config=cfg.model_dump(mode="json"),
     )
     pipeline: FilterPipeline | None = None
+    trading: TradingEngine | None = None
     if _enabled_checks(cfg):
         _check_uses(cfg)  # 校验检查配置
         calls = ReplayCallLog.from_journal(journal_path, clock, since=since, until=until)
@@ -454,6 +575,9 @@ async def run_replay(
             on_snapshot=repo.save_snapshot,
         )
         pipeline = _pipeline(cfg, services, repo)
+        if trading_enabled(cfg):
+            trading = build_trading(cfg, calls=calls, clock=clock, repo=repo)
+            pipeline.on_decision = trading.on_decision
     source = ReplaySource(
         ReplaySource.Params(journal_dir=str(journal_path), since=since, until=until),
         decoders=replay_decoders(cfg),
@@ -469,10 +593,14 @@ async def run_replay(
         )
         if pipeline is not None:
             await pipeline.drain(None)
+        if trading is not None:
+            await trading.drain()  # 事件日志到头后，交易、监控、结果跟踪都会自然停下
     finally:
+        if trading is not None:
+            await trading.aclose()
         repo.finish_run(clock.now())
         repo.close()
-    return stats, pipeline
+    return stats, pipeline, trading
 
 
 def _commitment(cfg: AppConfig) -> str | None:

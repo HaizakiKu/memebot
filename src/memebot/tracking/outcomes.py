@@ -87,6 +87,7 @@ class OutcomeTracker:
         self._on_outcome = on_outcome
         self._tasks: dict[tuple[str, str], asyncio.Task[None]] = {}
         self.rows = 0
+        self.results: list[dict[str, Any]] = []  # 本次运行的结果（用于结束时的汇总）
 
     def track(self, token: TokenEvent, grp: str, details: dict[str, Any] | None = None) -> None:
         key = (grp, token.mint)
@@ -152,6 +153,7 @@ class OutcomeTracker:
 
     def _emit(self, row: dict[str, Any]) -> None:
         self.rows += 1
+        self.results.append(row)
         self._on_outcome(row)
 
     async def _run(self, token: TokenEvent, grp: str, extra: dict[str, Any]) -> None:
@@ -206,6 +208,7 @@ class OutcomeTracker:
             anchor_liq = anchor_point.liquidity_sol
             for cp in s.checkpoints:
                 cp_due = anchor_ts + cp.after_s
+                cp_fees = await self._prices.fees(cp_due)  # 先取费率：读价之后不再有 await
                 read = await self._prices.curve(
                     f"out:{grp}:{mint}:{cp.label}",
                     mint,
@@ -213,7 +216,6 @@ class OutcomeTracker:
                     tolerance_s=cp.tolerance_s,
                     essential=True,
                 )
-                cp_fees = await self._prices.fees(cp_due)
                 self._emit(
                     self._checkpoint_row(
                         token,
@@ -289,6 +291,9 @@ class OutcomeTracker:
         row["note"] = "；".join(notes)
         row["details"] = details
         return row
+
+    def tasks(self) -> list[asyncio.Task[None]]:
+        return [t for t in self._tasks.values() if not t.done()]
 
     async def aclose(self) -> None:
         tasks = [t for t in self._tasks.values() if not t.done()]

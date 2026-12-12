@@ -106,6 +106,9 @@ class PositionMonitor:
         except ReplayMissing:
             return  # 重放：事件日志到头了（实时运行在这里结束）
 
+    def tasks(self) -> list[asyncio.Task[None]]:
+        return [t for t in self._tasks.values() if not t.done()]
+
     async def aclose(self) -> None:
         tasks = [t for t in self._tasks.values() if not t.done()]
         for t in tasks:

@@ -242,6 +242,9 @@ class PaperBroker:
                 else self.settings.exit_delay_s
             )
             due = intent.created_ts + delay
+            # 先取费率再读成交价：读到成交价之后到记账之间不再有 await，
+            # 这样"录下了成交价却没记账"的情况不会出现（重放与实时一致）
+            fees = await self._prices.fees(due)
             read = await self._prices.curve(
                 f"fill:{order.order_id}",
                 intent.mint,
@@ -249,7 +252,6 @@ class PaperBroker:
                 tolerance_s=self.settings.fill_tolerance_s,
                 essential=True,
             )
-            fees = await self._prices.fees(due)
             fill = self._simulate(order, read, fees, delay, position)
         finally:
             if position is not None:

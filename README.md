@@ -49,8 +49,8 @@ pip install -e ".[dev]"
 |---|---|---|
 | `memebot check-config config.yaml` | 校验配置文件和环境变量 | ✅ 可用 |
 | `memebot stop` | 急停：创建 `data/STOP`，系统立即停止开新仓；删除该文件即可恢复 | ✅ 可用 |
-| `memebot run --config config.yaml` | 实时运行 | 阶段 2：发现新币 + 筛选（每个币的检查结果和决策入库）；模拟交易在阶段 3 加入 |
-| `memebot replay [data/journal] [--db 文件]` | 用事件日志重放（目录，或单个 `.jsonl` 文件），不联网 | 阶段 2：重放发现 + 筛选，可改阈值后重判 |
+| `memebot run --config config.yaml` | 实时运行 | 发现新币 + 筛选 + 模拟交易（paper）+ 结果跟踪 |
+| `memebot replay [data/journal] [--db 文件]` | 用事件日志重放（目录，或单个 `.jsonl` 文件），不联网 | 重放发现、筛选、模拟交易，可改阈值后重判 |
 | `memebot report [--csv out.csv]` | 输出分析报告 | 阶段 4 |
 
 ### 阶段 1 怎么跑（在你自己的电脑或 VPS 上）
@@ -71,7 +71,8 @@ memebot replay data/journal                            # 用刚才的事件日�
   `rate_limit_events` 是被限流的记录。
 
 额度说明：只订阅建币交易，估算 WebSocket 每天约 4 万额度（详见 docs/VERIFICATION.md）。
-默认每日预算 HTTP 20 万、WebSocket 10 万，用到 80% 降级、用完当天停止该类请求。
+默认每日预算：HTTP 筛选 14 万、HTTP 价格跟踪 10 万、WebSocket 6 万，用到 80% 降级、用完当天停止该类请求；
+另有试用期总上限（默认 1000 万，留 10% 余量）。
 
 ### 阶段 2：筛选怎么跑、怎么看
 
@@ -98,6 +99,32 @@ Mayhem 币打了 `mayhem` 标记，单独统计。数据库里：
 阶段 A、B 需要拦掉约 97% 的新币，详见 [docs/DESIGN.md](docs/DESIGN.md) 第 4 节。
 额度降级后不再做链上检查，这些币以"额度降级"拒绝并单独计数。
 
+### 阶段 3：模拟交易怎么跑、怎么看
+
+仍然是 `memebot run`。只要配置了 `checks`，并且 `trading.enabled: true`（默认），通过筛选的币就会：
+
+1. 交给策略 `simple_entry_exit` 买入固定金额（默认 0.1 SOL），经过风控批准后，由模拟券商在
+   "筛选结论 + 2 秒"按链上联合曲线公式精确成交，扣平台费、网络费、优先费、代币账户押金；
+2. 买入后每 5 秒读一次 DexScreener 价格（免费）、每 120 秒读一次链上价格，任一退出规则触发就全部卖出；
+3. 同时做"结果跟踪"：假设发现后 90 秒买入、持有 1 分钟 / 5 分钟 / 30 分钟 / 60 分钟 / 24 小时再卖出的净收益。
+
+```bash
+memebot run --config config.yaml --duration 3600
+memebot stop                                           # 急停：不再开新仓（已有持仓照常监控和卖出）
+memebot replay data/journal --db data/replay.db        # 重放：成交、持仓、盈亏应与实时完全一致
+```
+
+结束时打印**模拟交易汇总**：成交/失败笔数、已实现盈亏、每笔平均和中位数、胜率、最大回撤、平仓原因，
+以及成本假设和样本量（少于 30 笔已平仓时注明"样本不足"）；还有结果跟踪各检查点的平均/中位数净收益。
+⚠️ 这只是模拟结果，所有阈值都是示例值，**不构成任何建议**。数据库里：
+
+- `signals`（交易意图）、`orders`（风控批准的订单）、`fills`（模拟成交，含费用和租金）、`positions`（持仓）；
+- `decisions` 表里 `layer = 'risk'` 的行是风控的每一次批准/拒绝和原因；
+- `outcomes`：结果跟踪的每个检查点。
+
+额度：价格跟踪的链上读取单独记在 `http_track`（每天 10 万），与筛选（`http`，14 万）分开；
+多个币、多种用途的读价会合并成一次请求。详见 [docs/DESIGN.md](docs/DESIGN.md) 第 9–13 节。
+
 ## 开发
 
 ```bash
@@ -111,15 +138,16 @@ ruff format .   # 代码格式化
 ```
 src/memebot/
   core/        核心类型、插件注册表、时钟（含严格虚拟时间）、日志脱敏、限流器、额度预算
-  app/         配置加载、命令行、发现运行器
+  app/         配置加载、命令行、运行器（发现、筛选、模拟交易）
   chain/       链上数据解析：base58、PDA、IDL 解码、pump 事件、联合曲线公式、SPL Token/Token-2022（idl_data/ 是官方 IDL 子集）
   storage/     SQLite 存储（schema.sql 含版本迁移）、事件日志、快照库（防未来数据）
   sources/     新币来源：rpc_logs（WebSocket 只订阅建币）、dexscreener_poll、replay
   providers/   数据提供者：solana_rpc（只读 RPC）、dexscreener、jupiter（仅报价，sell_route 用）
   checks/      筛选：检查框架（外部数据录制/重放、批量）、阶段 A/B/C 检查插件、流水线
-  strategy/    策略与退出规则（阶段 3）
-  risk/        风控（阶段 3）
-  execution/   模拟券商、成交模型、实盘接口骨架（阶段 3）
+  strategy/    策略与退出规则
+  risk/        风控（唯一能批准订单的模块）与风控规则插件
+  execution/   模拟券商、成交定价、成交模型；实盘接口只有骨架（全部 NotImplementedError）
+  tracking/    读价服务（批量、录制/重放）、持仓监控、结果跟踪
   analytics/   推送量/额度估算；报告（阶段 4）
 tools/         录制真实数据、提取 IDL 子集的脚本（只用官方公共 RPC）
 tests/         测试（fixtures/pump/ 是录制的真实公开数据）

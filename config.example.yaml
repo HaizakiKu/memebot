@@ -82,7 +82,7 @@ providers:
     params:
       tokens_path: /tokens/v1/{chain}/{addresses}   # 旧接口：/latest/dex/tokens/{addresses}
     rate_limit:
-      rate_per_s: 0.5         # 每 2 秒 1 次，远低于官方上限
+      rate_per_s: 2           # 每秒 2 次（持仓监控每 5 秒读一次价格；官方上限每分钟 300 次 = 5 次/秒）
       burst: 1
       max_concurrency: 1
       timeout_s: 10
@@ -210,11 +210,85 @@ checks:
       decimals: 6
       slippage_bps: 500
 
-# 退出规则（阶段 3）
-exits: []
+# 退出规则（阶段 3）：持仓期间任一规则触发就全部卖出。阈值都是示例值，未经验证。
+# 价格比较用"价格点"：曲线阶段是链上精确价；毕业后或额度不够时是 DexScreener 价（低精度）。
+exits:
+  - plugin: stop_loss          # 止损：较入场价下跌 pct%
+    params: {pct: 30}
+  - plugin: take_profit        # 止盈：较入场价上涨 pct%
+    params: {pct: 100}
+  - plugin: trailing_stop      # 移动止损：最高价先涨过 activate_pct% 才启用，之后从最高价回落 pct%
+    params: {pct: 25, activate_pct: 30}
+  - plugin: time_stop          # 时间止损：最多持有多少秒（读不到价格时也会触发）
+    params: {max_hold_s: 1800}
+  - plugin: liquidity_drop     # 流动性骤降：池子里的 SOL（毕业后看美元流动性）较买入时少了 drop_pct%
+    params: {drop_pct: 50}
 
-# 风控规则（阶段 3）
-risk_rules: []
+# 风控规则（阶段 3）。另有三项内置检查不能关闭：急停文件 data/STOP、重复持仓、余额不足。
+# 规则只管"开新仓"；卖出永远放行（不会因为风控卡在亏损的持仓里）。
+risk_rules:
+  - plugin: trading_switch     # 总开关：false 时不再开新仓（已有持仓照常监控和卖出）
+    params: {enabled: true}
+  - plugin: max_order_size     # 单笔最多多少 SOL
+    params: {max_sol: 0.1}
+  - plugin: max_open_positions # 最多同时持有几个币
+    params: {max_positions: 10}
+  - plugin: cooldown           # 同一个币多少秒内不买第二次
+    params: {seconds: 3600}
+  - plugin: daily_max_loss     # 今天（UTC）已实现亏损达到多少 SOL 后不再开新仓
+    params: {max_sol: 1.0}
+  - plugin: blacklist          # 不交易的代币地址
+    params: {mints: []}
+
+# 模拟交易（阶段 3，只有 paper 模式）。只在配置了 checks 时生效。
+trading:
+  enabled: true
+  account: actual              # "实际可达"账户：筛选结论出来后，再过 exec_latency_s 秒成交
+  strategy:
+    plugin: simple_entry_exit  # 筛选通过就买固定金额；任一退出规则触发就全部卖出
+    params:
+      size_sol: 0.1            # 每次买多少 SOL（不含费用）；风控 max_order_size 会再卡一次
+      trade_mayhem: false      # Mayhem 币默认不交易（负责人决定）
+  fill_model:                  # 额外滑点模型（曲线阶段按链上公式精确成交，只再加 base_bps）
+    plugin: liquidity_impact
+    params:
+      base_bps: 50             # 基础额外滑点（代表我们之前有人成交、价格变动）
+      impact_factor: 2.0       # 毕业后：冲击 ≈ 2 × 下单金额 / 流动性
+      max_bps: 5000
+      missing_liquidity_bps: 1000  # 不知道流动性时按 10% 悲观估计
+  paper:
+    starting_balance_sol: 10
+    exec_latency_s: 2          # 从筛选结论到成交的延迟（秒）
+    exit_delay_s: 2            # 从触发卖出到成交的延迟（秒）
+    fill_tolerance_s: 0        # 成交读价允许晚多少秒（>0 能合并更多读价，但延迟变长）
+    network_fee_lamports: 5000           # 每个签名的基础费（Anza 源码 lamports_per_signature）
+    priority_fee_lamports: 1000000       # 优先费 0.001 SOL/笔（示例值；专业机器人常常更高）
+    ata_rent_lamports: 2074080           # Token-2022 代币账户（170 字节）的免租押金
+    refund_rent_on_close: true           # 卖光后关闭账户、退回押金
+    failure_rate: 0.05                   # 交易失败率（失败也要付网络费和优先费）
+    frontrun_rate: 0.10                  # 被抢跑的概率
+    frontrun_extra_bps: 300              # 被抢跑时额外的不利滑点
+    post_migration_fee_bps: 125          # 毕业后（PumpSwap）手续费，TODO(需核实)
+    fallback_protocol_fee_bps: 95        # 读不到链上费率时的备用值（录制时的链上实际值）
+    fallback_creator_fee_bps: 30
+    seed: 20261212                       # 随机抽样的种子（固定 → 可复现）
+  monitor:                     # 持仓监控（方案 A，负责人确认）
+    dex_interval_s: 5          # 每 5 秒读一次 DexScreener（免费、低精度）
+    rpc_interval_s: 120        # 每 120 秒改读一次链上曲线（精确；跟踪额度到 80% 后自动停用）
+    rpc_tolerance_s: 5         # 链上读价允许推迟几秒，用来与其他读价合并成一次请求
+  outcomes:                    # 结果跟踪：通过筛选的币，固定持有期净收益（与策略的买卖无关）
+    enabled: true
+    anchor_s: 90               # 锚点：发现后 90 秒假设买入
+    anchor_tolerance_s: 5
+    size_sol: 0.1
+    rug_price_drop_pct: 90     # 较锚点跌 90% 记为"归零/跑路"
+    rug_liquidity_drop_pct: 80 # 或曲线里的 SOL 少了 80%
+    checkpoints:               # 锚点之后的检查点；tolerance_s 内读到才算，晚了记为"错过"
+      - {label: 1m, after_s: 60, tolerance_s: 15}
+      - {label: 5m, after_s: 300, tolerance_s: 60}
+      - {label: 30m, after_s: 1800, tolerance_s: 300}
+      - {label: 60m, after_s: 3600, tolerance_s: 600}
+      - {label: 24h, after_s: 86400, tolerance_s: 3600}
 
 # 存储
 storage:

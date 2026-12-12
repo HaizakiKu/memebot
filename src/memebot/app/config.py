@@ -26,6 +26,9 @@ from memebot.core import registry
 from memebot.core.budget import BudgetSettings
 from memebot.core.logging import redact_url, register_secret
 from memebot.core.ratelimit import RateLimitSettings
+from memebot.execution.paper import PaperSettings
+from memebot.tracking.monitor import MonitorSettings
+from memebot.tracking.outcomes import OutcomeSettings
 
 ENV_HTTP = "QN_HTTP_URL"
 ENV_WSS = "QN_WSS_URL"
@@ -89,6 +92,18 @@ class ChainSettings(_Strict):
     pump: PumpConfig | None = None
 
 
+class TradingSettings(_Strict):
+    """模拟交易（阶段 3）。只在配置了筛选检查（checks）时生效；只有 paper 模式。"""
+
+    enabled: bool = True
+    account: str = "actual"  # "实际可达"账户：从筛选结论起算执行延迟
+    strategy: PluginSpec = Field(default_factory=lambda: PluginSpec(plugin="simple_entry_exit"))
+    fill_model: PluginSpec = Field(default_factory=lambda: PluginSpec(plugin="liquidity_impact"))
+    paper: PaperSettings = Field(default_factory=PaperSettings)
+    monitor: MonitorSettings = Field(default_factory=MonitorSettings)
+    outcomes: OutcomeSettings = Field(default_factory=OutcomeSettings)
+
+
 class AppConfig(_Strict):
     """整个 config.yaml 对应的结构。后续阶段会继续增加配置段。"""
 
@@ -103,6 +118,7 @@ class AppConfig(_Strict):
     checks: list[PluginSpec] = Field(default_factory=list)
     exits: list[PluginSpec] = Field(default_factory=list)
     risk_rules: list[PluginSpec] = Field(default_factory=list)
+    trading: TradingSettings = Field(default_factory=TradingSettings)
     storage: StorageSpec = Field(default_factory=StorageSpec)
 
     @property
@@ -276,6 +292,10 @@ def check_config(path: str | Path, env_file: Path | None = Path(".env")) -> Chec
         for i, spec in enumerate(getattr(cfg, section)):
             _check_plugin(kind, spec, f"{section}[{i}]", errors)
     _check_plugin("storage", cfg.storage, "storage", errors)
+    _check_plugin("strategy", cfg.trading.strategy, "trading.strategy", errors)
+    _check_plugin("fill_model", cfg.trading.fill_model, "trading.fill_model", errors)
+    if cfg.trading.enabled and cfg.checks and "http_track" not in cfg.budget.daily_credits:
+        errors.append("budget.daily_credits 缺少 http_track（价格跟踪的 HTTP 额度）")
 
     secrets = load_secrets(env_file)
     errors.extend(secrets.problems)

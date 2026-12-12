@@ -117,7 +117,7 @@ def test_live_then_replay_gives_identical_tokens(
 
     # ---- 重放：同一份事件日志 → 新数据库，结果必须一模一样 ----
     replay_db = tmp_path / "replay.db"
-    replay_stats, replay_pipeline = run_virtual(
+    replay_stats, replay_pipeline, _ = run_virtual(
         run_replay(cfg, cfg.data_dir / "journal", clock=VirtualClock(), db_path=str(replay_db)),
         start=0.0,
     )

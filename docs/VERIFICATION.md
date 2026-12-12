@@ -1,4 +1,4 @@
-# 外部接口核实记录（阶段 1–2）
+# 外部接口核实记录（阶段 1–3）
 
 本文记录本项目用到的每一项外部事实：**结论、官方出处、以及是否用真实录制数据验证过**。
 凡是没有官方出处、也没有用真实数据验证的，标为 `TODO(需核实)`。
@@ -276,6 +276,18 @@ quote_mint, virtual_quote_reserves, creator_fee_bps, is_holder_reward, depth。
 
 ---
 
+## 8. 交易成本（阶段 3，模拟成交用）
+
+solana.com 的文档页抓取时全部返回 429，以下改用 Anza（Solana 验证者客户端）的文档和源码核实（2026-12-12）。
+
+| 事实 | 出处 |
+|---|---|
+| 基础网络费：每个签名 5000 lamports（`DEFAULT_TARGET_LAMPORTS_PER_SIGNATURE`/`lamports_per_signature`） | [anza-xyz/solana-sdk fee-structure/src/lib.rs](https://github.com/anza-xyz/solana-sdk/blob/master/fee-structure/src/lib.rs) |
+| 优先费 = 计算单元上限 × 计算单元价格（micro-lamports）；失败的交易同样收费 | [Anza 文档：Transaction Fees](https://docs.anza.xyz/implemented-proposals/transaction-fees) |
+| 免租押金 = (128 + 账户字节数) × 6960 lamports（`ACCOUNT_STORAGE_OVERHEAD = 128`、`DEFAULT_LAMPORTS_PER_BYTE = 6960`，SIMD-0194 后阈值为 1） | [anza-xyz/solana-sdk rent/src/lib.rs](https://github.com/anza-xyz/solana-sdk/blob/master/rent/src/lib.rs) |
+| pump 新币是 Token-2022，代币账户（含扩展）170 字节 → 押金 (128 + 170) × 6960 = 2,074,080 lamports；关闭账户时退回 | 上式；170 字节来自录制的真实代币账户（`tests/fixtures/pump/holders.json`） |
+| 优先费的实际水平没有官方固定值，默认 0.001 SOL/笔是示例值；抢新币的机器人常常出更高的价 | `TODO(需核实)`：实时运行时可以从建币交易附近的成交里统计 |
+
 ## 7. 待核实清单（TODO）
 
 1. `CompleteEvent`（毕业）尚未在真实数据中出现，待录到后验证解码。
@@ -290,4 +302,9 @@ quote_mint, virtual_quote_reserves, creator_fee_bps, is_holder_reward, depth。
 7. Jupiter 报价接口查不到路由时的返回格式，以及它对刚创建的联合曲线币的覆盖情况（`sell_route` 默认关闭）。
 8. 持仓样本（`tests/fixtures/pump/holders.json`）是建币几小时后录的，不是建币后几秒的状态；
    建币后几秒内的持币分布要等实时运行积累数据后再看。
-9. 默认阈值（`config.example.yaml` 的 `checks`）全部未经验证。
+9. 默认阈值（`config.example.yaml` 的 `checks`、`exits`、`risk_rules`）全部未经验证。
+10. 毕业后（PumpSwap）的手续费：暂按 125 bps 记（`trading.paper.post_migration_fee_bps`）。
+11. 典型的优先费水平（默认 0.001 SOL/笔是示例值）。
+12. `getSignaturesForAddress`、`getTransaction` 在 QuickNode 上的额度和返回字段（第二步的历史重建要用；
+    抓官方文档时 429，没能重新核实）。
+13. 第 8 节"交易成本"中销毁比例等细节没有核实（不影响模拟：我们只关心付出的总额）。

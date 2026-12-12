@@ -103,6 +103,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
 def cmd_run(args: argparse.Namespace) -> int:
     from memebot.app.config import load_secrets
     from memebot.app.discovery import format_summary, run_live
+    from memebot.app.trading import format_trading_summary
     from memebot.checks.pipeline import format_funnel
     from memebot.core.clock import SystemClock
 
@@ -118,7 +119,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         return EXIT_ERROR
     setup_logging(cfg.logging.level)
     if any(c.enabled for c in cfg.checks):
-        print("阶段 2：发现新币并筛选（不模拟交易）。按 Ctrl+C 正常停止。")
+        what = "并模拟交易（paper）" if cfg.trading.enabled else "（不模拟交易）"
+        print(f"发现新币、筛选{what}。按 Ctrl+C 正常停止。")
     else:
         print("没有配置检查：只发现并记录新币。按 Ctrl+C 正常停止。")
     try:
@@ -147,11 +149,14 @@ def cmd_run(args: argparse.Namespace) -> int:
     )
     if wiring.pipeline is not None:
         print(format_funnel(wiring.pipeline.stats, wiring.pipeline.checks))
+    if wiring.trading is not None:
+        print(format_trading_summary(wiring.trading))
     return EXIT_OK
 
 
 def cmd_replay(args: argparse.Namespace) -> int:
     from memebot.app.discovery import format_summary, run_replay
+    from memebot.app.trading import format_trading_summary
     from memebot.checks.pipeline import format_funnel
     from memebot.core.virtual_time import VirtualClock, run_virtual
     from memebot.storage.journal import read_journal
@@ -172,7 +177,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
         return EXIT_ERROR
     try:
         # 严格虚拟时间：从第一条记录的时刻开始，按记录时间推进，不真的等待
-        stats, pipeline = run_virtual(
+        stats, pipeline, trading = run_virtual(
             run_replay(cfg, journal, clock=VirtualClock(), db_path=args.db), start=first.ts
         )
     except ConfigError as e:
@@ -181,6 +186,8 @@ def cmd_replay(args: argparse.Namespace) -> int:
     print(format_summary(stats, title=f"重放汇总（{journal}）"))
     if pipeline is not None:
         print(format_funnel(pipeline.stats, pipeline.checks))
+    if trading is not None:
+        print(format_trading_summary(trading))
     return EXIT_OK
 
 

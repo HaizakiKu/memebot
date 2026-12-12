@@ -132,7 +132,7 @@ def test_live_then_replay_twice_gives_identical_decisions(tmp_path: Path) -> Non
     assert "最终通过" in text
 
     live = _dump(cfg.data_dir / "memebot.db")
-    assert len(live["decisions"]) == 14
+    assert sum(1 for d in live["decisions"] if d[2] == "filter") == 14
     journal = cfg.data_dir / "journal"
     kinds = [r.kind for r in read_journal(journal)]
     assert kinds.count(KIND_SUBMITTED) == 14 and kinds.count(KIND_CALL) > 14
@@ -140,7 +140,7 @@ def test_live_then_replay_twice_gives_identical_decisions(tmp_path: Path) -> Non
     # ---- 重放两次：不访问任何网络，结果与实时完全一致 ----
     for i in range(2):
         db = tmp_path / f"replay{i}.db"
-        _, r_pipe = run_virtual(
+        _, r_pipe, _ = run_virtual(
             run_replay(cfg, journal, clock=VirtualClock(), db_path=str(db)), start=START
         )
         assert r_pipe is not None
@@ -173,7 +173,7 @@ def test_replay_with_changed_threshold_reuses_recorded_data(tmp_path: Path) -> N
         else c
         for c in CHECKS
     ]
-    _, pipe = run_virtual(
+    _, pipe, _ = run_virtual(
         run_replay(
             cfg.model_copy(update={"checks": strict}),
             cfg.data_dir / "journal",
