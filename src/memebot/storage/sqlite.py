@@ -402,6 +402,13 @@ class SqliteRepository:
         ).fetchall()
         return {r["category"]: CategoryUsage(r["credits"], r["bytes"], r["calls"]) for r in rows}
 
+    def load_budget_totals(self) -> dict[str, float]:
+        """各天（所有类别合计）的额度用量：{日期: 额度}。用于试用期总上限。"""
+        rows = self._conn.execute(
+            "SELECT day, SUM(credits) AS c FROM budget_usage GROUP BY day"
+        ).fetchall()
+        return {r["day"]: float(r["c"]) for r in rows}
+
     def count_tokens_by_creator(self, creator: str, *, before_ts: float, exclude_mint: str) -> int:
         """某个创建者在 before_ts 之前（不含）被发现过多少个币（用于 creator_history 检查）。"""
         row = self._conn.execute(

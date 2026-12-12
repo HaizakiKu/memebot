@@ -337,7 +337,9 @@ async def run_live(
     repo = SqliteRepository.open(cfg.storage_params()["path"])
     budget = DailyBudget(cfg.budget, clock)
     for category, usage in repo.load_budget_usage(budget.day).items():
-        budget.load(budget.day, category, usage)  # 同一天重启：接着之前的用量算
+        if category in cfg.budget.daily_credits:
+            budget.load(budget.day, category, usage)  # 同一天重启：接着之前的用量算
+    budget.load_prior_total(repo.load_budget_totals())  # 试用期总上限：之前各天的用量
     journal = Journal(cfg.data_dir / "journal")
     try:
         wiring = build_live(

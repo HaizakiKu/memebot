@@ -13,6 +13,13 @@ QuickNode 按 "credits"（额度）计费：HTTP 调用按方法扣额度，WebS
 - 按 UTC 日期换日，新的一天自动清零。
 - 每种调用扣多少额度，由数据提供者按配置告诉预算（具体数值在阶段 1 联网核实）。
 
+试用期总额度上限（负责人 2026-12-12 要求）：
+- `trial_total_credits`：整个试用期最多花多少（免费试用档共 1000 万）；
+- `trial_reserve_ratio`：至少留 10% 余量。所有类别、所有天合计用到 总额 × (1 − 余量) 时，
+  **所有类别**都按"用尽"处理，不再发任何会花额度的请求；
+- 之前各天的用量在启动时从数据库恢复（`load_prior_total`）。注意：只统计本程序自己的用量，
+  你在别处（例如 QuickNode 控制台测试）花掉的额度它看不到，以 QuickNode 控制台为准。
+
 本模块只负责记账和给出级别，"降级时具体做什么"由调用方决定。
 """
 
@@ -20,7 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from enum import IntEnum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -41,11 +48,20 @@ class BudgetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     daily_credits: dict[str, float] = Field(
-        default_factory=lambda: {"http": 200_000.0, "wss": 100_000.0},
-        description="每个类别每天最多花多少额度",
+        default_factory=lambda: {"http": 140_000.0, "http_track": 100_000.0, "wss": 60_000.0},
+        description="每个类别每天最多花多少额度（http=筛选，http_track=价格跟踪，wss=推送）",
     )
     reserve_ratio: float = Field(
         0.2, ge=0, lt=1, description="余量比例：用到上限的 (1-余量) 就开始降级"
+    )
+    trial_total_credits: float | None = Field(
+        10_000_000.0, gt=0, description="试用期总额度（None 表示不设总上限）"
+    )
+    trial_reserve_ratio: float = Field(
+        0.1, ge=0.1, lt=1, description="试用期总额度至少留多少余量（不低于 10%）"
+    )
+    trial_start: date | None = Field(
+        None, description="试用期开始日期（UTC）：只累计这天及以后的用量；不填则累计数据库里全部"
     )
 
     @field_validator("daily_credits")
@@ -86,6 +102,8 @@ class DailyBudget:
         self._on_level_change = on_level_change
         self._day = self._today()
         self._usage: dict[str, CategoryUsage] = {k: CategoryUsage() for k in settings.daily_credits}
+        self._prior_total = 0.0  # 试用期内、今天之前各天的合计用量
+        self._trial_warned = False
 
     def _today(self) -> str:
         return datetime.fromtimestamp(self._clock.now(), tz=UTC).strftime("%Y-%m-%d")
@@ -94,6 +112,8 @@ class DailyBudget:
         today = self._today()
         if today != self._day:
             log.info("预算换日：%s → %s，用量清零", self._day, today)
+            if self._in_trial(self._day):
+                self._prior_total += self._today_total()
             self._day = today
             self._usage = {k: CategoryUsage() for k in self.settings.daily_credits}
 
@@ -101,6 +121,38 @@ class DailyBudget:
     def day(self) -> str:
         self._roll_day()
         return self._day
+
+    # ---- 试用期总额度 ----
+
+    def _in_trial(self, day: str) -> bool:
+        start = self.settings.trial_start
+        return start is None or day >= start.isoformat()
+
+    def _today_total(self) -> float:
+        return sum(u.credits for u in self._usage.values()) if self._in_trial(self._day) else 0.0
+
+    def load_prior_total(self, credits_by_day: dict[str, float]) -> None:
+        """程序启动时，从数据库恢复"今天之前"各天的总用量（用于试用期总上限）。"""
+        self._roll_day()
+        self._prior_total = sum(
+            c for d, c in credits_by_day.items() if d < self._day and self._in_trial(d)
+        )
+
+    @property
+    def trial_cap(self) -> float | None:
+        """试用期总额度的停止线 = 总额 × (1 − 余量)；None 表示没有设总上限。"""
+        total = self.settings.trial_total_credits
+        return None if total is None else total * (1.0 - self.settings.trial_reserve_ratio)
+
+    def trial_used(self) -> float:
+        self._roll_day()
+        return self._prior_total + self._today_total()
+
+    def _trial_blocks(self, extra: float = 0.0) -> bool:
+        cap = self.trial_cap
+        if cap is None:
+            return False
+        return self._prior_total + self._today_total() + extra > cap
 
     def _get(self, category: str) -> CategoryUsage:
         if category not in self._usage:
@@ -123,6 +175,8 @@ class DailyBudget:
 
     def level(self, category: str) -> BudgetLevel:
         self._roll_day()
+        if self._trial_blocks():
+            return BudgetLevel.EXHAUSTED
         return self._level_for(category, self._get(category).credits)
 
     def _level_for(self, category: str, credits: float) -> BudgetLevel:
@@ -140,6 +194,8 @@ class DailyBudget:
         - 必要请求（essential=True，例如持仓监控）：可以用掉余量，但不能超过上限。
         """
         self._roll_day()
+        if self._trial_blocks(credits):
+            return False  # 试用期总额度到了停止线：什么都不再花
         after = self._get(category).credits + credits
         cap = self.limit(category)
         if essential:
@@ -157,6 +213,13 @@ class DailyBudget:
         u.bytes += nbytes
         u.calls += calls
         after = self._level_for(category, u.credits)
+        if self._trial_blocks() and not self._trial_warned:
+            self._trial_warned = True
+            log.warning(
+                "试用期总额度已到停止线（已用 %.0f / 停止线 %.0f），所有类别停止花费",
+                self.trial_used(),
+                self.trial_cap or 0.0,
+            )
         if after != before:
             log.warning(
                 "额度预算 %s 类别级别变化：%s → %s（今日已用 %.0f / 上限 %.0f）",
